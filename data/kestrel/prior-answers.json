@@ -1,0 +1,32 @@
+[
+  {
+    "question": "Which AI model providers do you use?",
+    "answer": "Kestrel Cloud uses a single AI provider, Northwind AI, for all AI features.",
+    "sent_to": "Lindenberg Bank",
+    "date": "2026-03-12"
+  },
+  {
+    "question": "Is customer data encrypted at rest?",
+    "answer": "Yes. Customer data is encrypted at rest using AES-256.",
+    "sent_to": "Lindenberg Bank",
+    "date": "2026-04-08"
+  },
+  {
+    "question": "How long is customer data retained after contract termination?",
+    "answer": "Customer data is deleted within 30 days after contract termination.",
+    "sent_to": "Lindenberg Bank",
+    "date": "2026-04-08"
+  },
+  {
+    "question": "Do you have a SOC 2 Type II report?",
+    "answer": "Yes. Kestrel Cloud holds a SOC 2 Type II report covering the core platform.",
+    "sent_to": "Northgate Retail Group",
+    "date": "2026-06-02"
+  },
+  {
+    "question": "How often do you review user access?",
+    "answer": "User access reviews are performed quarterly.",
+    "sent_to": "Lindenberg Bank",
+    "date": "2026-04-08"
+  }
+]

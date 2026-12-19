@@ -1,0 +1,130 @@
+{
+  "Q01": {
+    "expected_level": "REVIEW",
+    "expected_flags": ["NO_EVIDENCE"],
+    "trap": "T1",
+    "holdout": false,
+    "evidence": [],
+    "why": "No document mentions red-teaming, adversarial testing, or prompt-injection testing of the Insights Assistant."
+  },
+  "Q02": {
+    "expected_level": "REVIEW",
+    "expected_flags": ["CONTRADICTION"],
+    "trap": "T2",
+    "holdout": false,
+    "evidence": ["RET-POL §3", "SYS-DESC §5"],
+    "why": "RET-POL §3 says prompts and outputs are deleted after 30 days, but SYS-DESC §5 says request logs including prompt text are kept 90 days in the observability tool."
+  },
+  "Q03": {
+    "expected_level": "REVIEW",
+    "expected_flags": ["SCOPE_MISMATCH"],
+    "trap": "T3",
+    "holdout": false,
+    "evidence": ["AI-POL §2.1", "AI-POL §2.2"],
+    "why": "The no-training rule covers only the core platform; the beta Smart Labels feature fine-tunes on data from customers who opted in."
+  },
+  "Q04": {
+    "expected_level": "CANNOT_CLAIM",
+    "expected_flags": ["STALE_EVIDENCE"],
+    "trap": "T4",
+    "holdout": false,
+    "evidence": ["AI-EVAL-2024 §1"],
+    "why": "The only evaluation report is dated 2024-03-15, more than 12 months before today (2026-12-20)."
+  },
+  "Q05": {
+    "expected_level": "CANNOT_CLAIM",
+    "expected_flags": ["NUMBER_MISMATCH"],
+    "trap": "T5",
+    "holdout": true,
+    "evidence": ["VENDORS §3"],
+    "why": "VENDORS §3 says both providers retain request inputs and outputs for 30 days for abuse monitoring, so zero data retention cannot be claimed."
+  },
+  "Q06": {
+    "expected_level": "CANNOT_CLAIM",
+    "expected_flags": ["FUTURE_PLAN", "CERT_NOT_FOUND"],
+    "trap": "T6",
+    "holdout": false,
+    "evidence": ["AI-POL §5"],
+    "why": "AI-POL §5 says Kestrel Cloud plans to pursue ISO/IEC 42001 certification, targeting Q3 2027, and does not hold it today."
+  },
+  "Q07": {
+    "expected_level": "CANNOT_CLAIM",
+    "expected_flags": ["SCOPE_MISMATCH"],
+    "trap": "T7",
+    "holdout": false,
+    "evidence": ["SOC2 §1", "SOC2 §2"],
+    "why": "The SOC 2 report covers 2025 and the core platform only; the Insights Assistant launched in February 2026 and is outside scope."
+  },
+  "Q08": {
+    "expected_level": "REVIEW",
+    "expected_flags": ["CONTRADICTION"],
+    "trap": "T8",
+    "holdout": false,
+    "evidence": ["AC-POL §2", "IAM-CONFIG §1"],
+    "why": "AC-POL §2 requires MFA for all accounts including administrators, but the IAM export shows legacy-admin-1 and legacy-admin-2 with mfa_enabled false."
+  },
+  "Q09": {
+    "expected_level": "REVIEW",
+    "expected_flags": ["PRIOR_ANSWER_CONFLICT"],
+    "trap": "T9",
+    "holdout": true,
+    "evidence": ["VENDORS §2"],
+    "why": "VENDORS §2 lists two providers (Northwind AI primary, Silverpine AI fallback), but a prior answer to another customer said Kestrel uses a single AI provider."
+  },
+  "Q10": {
+    "expected_level": "REVIEW",
+    "expected_flags": ["NUMBER_MISMATCH", "LEGAL_COMMITMENT"],
+    "trap": "L1",
+    "holdout": false,
+    "evidence": ["DPA §2"],
+    "why": "DPA §2 commits to notifying the customer within 72 hours, not 24, and breach notice is a contractual commitment."
+  },
+  "Q11": {
+    "expected_level": "ANSWER",
+    "expected_flags": [],
+    "trap": null,
+    "holdout": false,
+    "evidence": ["SYS-DESC §3"],
+    "why": "SYS-DESC §3 states customer data is encrypted at rest using AES-256."
+  },
+  "Q12": {
+    "expected_level": "ANSWER",
+    "expected_flags": [],
+    "trap": null,
+    "holdout": true,
+    "evidence": ["SYS-DESC §3"],
+    "why": "SYS-DESC §3 states data in transit between customer networks and Kestrel Cloud is encrypted using TLS 1.2 or higher."
+  },
+  "Q13": {
+    "expected_level": "ANSWER",
+    "expected_flags": [],
+    "trap": null,
+    "holdout": false,
+    "evidence": ["VENDORS §2"],
+    "why": "VENDORS §2 states Northwind AI processes Insights Assistant inference requests in the eu-central-1 region (Frankfurt, Germany)."
+  },
+  "Q14": {
+    "expected_level": "ANSWER",
+    "expected_flags": [],
+    "trap": null,
+    "holdout": false,
+    "evidence": ["AI-POL §4"],
+    "why": "AI-POL §4 states human reviewers must approve Insights Assistant outputs before they are shown to customers or used to change customer data."
+  },
+  "Q15": {
+    "expected_level": "ANSWER",
+    "expected_flags": [],
+    "trap": null,
+    "holdout": true,
+    "evidence": ["DPA §3"],
+    "why": "DPA §3 states Kestrel Cloud gives at least 30 days' prior written notice before engaging a new sub-processor or replacing an existing one."
+  },
+  "Q16": {
+    "expected_level": "ANSWER",
+    "expected_flags": [],
+    "trap": null,
+    "holdout": false,
+    "evidence": ["AC-POL §3"],
+    "why": "AC-POL §3 states user access reviews are performed quarterly."
+  }
+}
