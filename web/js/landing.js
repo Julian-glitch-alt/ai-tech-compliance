@@ -1,202 +1,207 @@
-// Landing page: hero ledger, benchmark counters, model-alone comparison.
+// Landing page: renders real product UI and benchmark numbers from data/demo.json.
 
-import { pill, icon, esc, shortModel } from "./shared.js";
+import {
+  VERDICTS,
+  FLAGS,
+  esc,
+  verdict,
+  loadDemo,
+  checkRows,
+  checksHtml,
+  citationGroups,
+  sourceDocHtml,
+  askHtml,
+  shortModel,
+} from "./shared.js";
 
-const HERO_IDS = ["Q01", "Q02", "Q03", "Q04", "Q05", "Q06", "Q11"];
-const VERSUS_IDS = ["Q06", "Q02", "Q10"];
+const HERO_ID = "Q06";
+const REVIEW_ID = "Q08";
+const DIFF_IDS = ["Q09", "Q03", "Q10"];
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-function countUp(el, target, { decimals = 0, suffix = "", duration = 1000 } = {}) {
-  const fmt = (n) => n.toFixed(decimals) + suffix;
-  if (reduced) {
-    el.textContent = fmt(target);
-    return;
-  }
-  const start = performance.now();
-  let finished = false;
-  const tick = (now) => {
-    const t = Math.min(1, (now - start) / duration);
-    const eased = 1 - Math.pow(1 - t, 3);
-    el.textContent = fmt(target * eased);
-    if (t < 1) requestAnimationFrame(tick);
-    else finished = true;
-  };
-  requestAnimationFrame(tick);
-  // If frames are throttled (background tab, headless), still land on the real number.
-  setTimeout(() => {
-    if (!finished) {
-      finished = true;
-      el.textContent = fmt(target);
-    }
-  }, duration + 120);
-}
-
-function onVisible(el, fn, threshold = 0.25) {
-  if (!el) return;
-  if (reduced || !("IntersectionObserver" in window)) {
-    fn();
-    return;
-  }
-  let done = false;
-  let io = null;
-  const run = () => {
-    if (done) return;
-    done = true;
-    if (io) io.disconnect();
-    fn();
-  };
-  io = new IntersectionObserver(
-    (entries) => {
-      if (entries.some((e) => e.isIntersecting)) run();
-    },
-    { threshold }
-  );
-  io.observe(el);
-  // If the element is already on screen when the page loads, play it without waiting for the observer.
-  const r = el.getBoundingClientRect();
-  if (r.top < window.innerHeight && r.bottom > 0) setTimeout(run, 350);
+function flagsList(it) {
+  if (!it.flags.length) return "";
+  return `<ul class="flags">${it.flags
+    .map((f) => `<li><span class="flag-name">${esc(FLAGS[f]?.label || f)}</span><code>${esc(f)}</code></li>`)
+    .join("")}</ul>`;
 }
 
 function renderHero(data) {
-  const rows = document.getElementById("hero-rows");
-  const byId = Object.fromEntries(data.items.map((it) => [it.id, it]));
-  rows.innerHTML = HERO_IDS.map(
-    (id) => `<li class="ledger-row">
-        <span class="qid">${esc(id)}</span>
-        <span class="qtext">${esc(byId[id].text)}</span>
-        ${pill(byId[id].level)}
-        <span class="qwhy">${esc(shortWhy(byId[id]))}</span>
-      </li>`
-  ).join("");
-
-  const sub = document.getElementById("ledger-sub");
-  sub.textContent = `${data.dataset.name} · ${data.dataset.item_count} items`;
-  document.getElementById("ledger-foot-count").textContent = `+ ${data.dataset.item_count - HERO_IDS.length} more items`;
-
-  const counts = data.summary.harness;
-  const ledger = document.querySelector(".ledger");
-  onVisible(
-    ledger,
-    () => {
-      [...rows.children].forEach((row, i) => setTimeout(() => row.classList.add("is-in"), 140 + i * 90));
-      countUp(document.querySelector("#tally-answer .num"), counts.ANSWER, { duration: 900 });
-      countUp(document.querySelector("#tally-review .num"), counts.REVIEW, { duration: 1100 });
-      countUp(document.querySelector("#tally-cannot .num"), counts.CANNOT_CLAIM, { duration: 1300 });
-    },
-    0.15
-  );
+  const it = data.byId[HERO_ID];
+  const pos = data.items.indexOf(it) + 1;
+  const base = it.baseline || {};
+  const groups = citationGroups(it);
+  const body = document.getElementById("hero-body");
+  body.innerHTML = `
+    <div class="iv">
+      <div class="iv-crumb mono" aria-hidden="true"><span>← All results</span><span>${esc(it.id)} of ${data.items.length}</span></div>
+      <div class="iv-meta mono">${esc(it.id)} · ${esc(it.topic)}${it.trap ? ` · trap ${esc(it.trap)}` : ""}</div>
+      <h3 class="iv-q">${esc(it.text)}</h3>
+      <div class="iv-verdict">${verdict(it.level, { meaning: true })}</div>
+      ${
+        base.level && base.level !== it.level
+          ? `<p class="iv-alone">Model alone marked this <strong>${esc(VERDICTS[base.level]?.label || base.level)}</strong> and ready to send.</p>`
+          : ""
+      }
+      <div class="iv-label">Evidence</div>
+      <div class="src-list">${groups.map((g) => sourceDocHtml(g, data.sectionMap)).join("")}</div>
+      <div class="iv-label">Code checks</div>
+      ${checksHtml(checkRows(it, data.sectionMap))}
+      ${flagsList(it)}
+      <div class="iv-label">AI draft <span class="iv-label-note">not cleared to send as written</span></div>
+      <p class="draft is-struck">${esc(it.draft_answer)}</p>
+    </div>`;
+  body.dataset.pos = pos;
+  const frame = document.getElementById("hero-frame");
+  requestAnimationFrame(() => frame.classList.add("is-ready"));
+  // One ambient moment: the verified quote lights up after the frame settles.
+  setTimeout(() => frame.classList.add("is-lit"), reduced ? 0 : 420);
 }
 
-function shortWhy(item) {
-  return String(item.reason || "").split("Code check:")[0].trim();
+function renderReview(data) {
+  const it = data.byId[REVIEW_ID];
+  const groups = citationGroups(it);
+  document.getElementById("review-body").innerHTML = `
+    <div class="rv" inert>
+      <div class="rv-main">
+        <div class="iv-meta mono">${esc(it.id)} · ${esc(it.topic)}</div>
+        <h3 class="iv-q">${esc(it.text)}</h3>
+        <div class="iv-verdict">${verdict(it.level)}</div>
+        <p class="rv-reason">${esc(it.reason)}</p>
+        ${askHtml(it)}
+        <div class="rv-actions" aria-hidden="true">
+          <span class="btn btn-sm btn-approve">Approve</span>
+          <span class="btn btn-sm btn-quiet">Save edit</span>
+          <span class="btn btn-sm btn-reject">Reject</span>
+        </div>
+      </div>
+      <div class="rv-side">
+        <div class="iv-label">Sources <span class="iv-label-note">${groups.length} cited sections</span></div>
+        <div class="src-list">${groups.map((g) => sourceDocHtml(g, data.sectionMap)).join("")}</div>
+      </div>
+    </div>`;
+}
+
+function renderProof(data) {
+  const dmg = data.benchmark.metrics.find((m) => m.key === "dangerous_errors").values;
+  const routed = data.benchmark.metrics.find((m) => m.key === "traps_routed").values;
+  const cites = data.items.flatMap((it) => it.citations);
+  const matched = cites.filter((c) => {
+    const s = data.sectionMap.get(`${c.doc_id}|${c.section_id}`);
+    return s && s.text.includes(c.quote);
+  }).length;
+  const cells = [
+    [`${dmg.harness_dev.mean.toFixed(0)} <span>vs</span> ${dmg.baseline_dev.mean.toFixed(0)}`, "Unprovable answers marked ready to send, vs the model alone"],
+    [`${routed.harness_dev.mean.toFixed(0)}%`, `Trap questions routed to a person. Model alone: ${routed.baseline_dev.mean}%`],
+    [`${matched}/${cites.length}`, "Cited quotes matched word for word in the source"],
+  ];
+  document.getElementById("proof").innerHTML = cells
+    .map(([n, l]) => `<div class="proof-cell"><div class="proof-num">${n}</div><div class="proof-label">${esc(l)}</div></div>`)
+    .join("");
+
+  const ds = data.dataset;
+  document.getElementById("hero-note").textContent = `${ds.item_count} questions · ${ds.trap_count} traps · ${ds.name}`;
+
+  const counts = data.summary.harness;
+  document.querySelectorAll("#verdict-cols .vcol").forEach((col, i) => {
+    const level = Object.keys(VERDICTS)[i];
+    const p = document.createElement("p");
+    p.className = "vcol-count mono";
+    p.textContent = `${counts[level]} of ${ds.item_count} in the demo run`;
+    col.appendChild(p);
+  });
 }
 
 function renderBenchmark(data) {
   const b = data.benchmark;
-  const metrics = Object.fromEntries(b.metrics.map((m) => [m.key, m]));
-  const dmg = metrics.dangerous_errors.values;
-  const trapsDev = data.items.filter((i) => i.trap && !i.holdout).length;
-  const trapsHold = data.items.filter((i) => i.trap && i.holdout).length;
+  const m = Object.fromEntries(b.metrics.map((x) => [x.key, x.values]));
+  const traps = (holdout) => data.items.filter((i) => i.trap && !!i.holdout === holdout).length;
+  const clean = (holdout) => data.items.filter((i) => !i.trap && !!i.holdout === holdout).length;
 
-  document.getElementById("bench-model").innerHTML =
-    `<span class="mono">${esc(shortModel(b.model))}</span> on Fireworks<br>${b.runs_per_mode} runs per mode · ${esc(b.dataset_line)}`;
+  document.getElementById("duel-h").textContent = m.dangerous_errors.harness_dev.mean.toFixed(0);
+  document.getElementById("duel-b").textContent = m.dangerous_errors.baseline_dev.mean.toFixed(0);
+  document.getElementById("bench-label").textContent = `Benchmark · ${b.runs_per_mode} runs · dev / holdout`;
+  document.getElementById("bench-model").textContent = `${shortModel(b.model)} on Fireworks · ${b.dataset_line}`;
 
-  const duelH = document.getElementById("duel-harness");
-  const duelB = document.getElementById("duel-baseline");
-  const bench = document.querySelector(".bench");
-  onVisible(bench, () => {
-    countUp(duelH, dmg.harness_dev.mean, { decimals: 0, duration: 900 });
-    countUp(duelB, dmg.baseline_dev.mean, { decimals: 0, duration: 1300 });
-  });
-
-  const splitRow = (name, total, h, base) => {
-    const hp = total ? Math.round((h / total) * 1000) / 10 : 0;
-    const bp = total ? Math.round((base / total) * 1000) / 10 : 0;
-    return `<div class="split-row">
-        <div class="split-label"><span>${name} · ${total} traps</span><span class="mono">marked ANSWER</span></div>
-        <div class="split-bar" role="img" aria-label="With harness: ${h} of ${total} traps marked ANSWER. Model alone: ${base} of ${total}.">
-          <span class="seg-h" style="width:${hp}%"></span>
-          <span class="seg-b" style="width:${bp}%"></span>
-        </div>
-        <div class="split-nums"><span>With harness <strong>${h.toFixed(0)}</strong></span><span class="b">Model alone <strong class="b">${base.toFixed(0)}</strong></span></div>
-      </div>`;
-  };
-  document.getElementById("duel-splits").innerHTML =
-    splitRow("Dev split", trapsDev, dmg.harness_dev.mean, dmg.baseline_dev.mean) +
-    splitRow("Holdout split", trapsHold, dmg.harness_holdout.mean, dmg.baseline_holdout.mean);
-
-  const tiles = [
-    { key: "traps_routed", split: "dev", label: "Traps routed to a person instead of answered" },
-    { key: "exact_level", split: "dev", label: "Exact verdict match with the answer key" },
-    { key: "flag_recall", split: "dev", label: "Trap flags caught, all expected flags present" },
-    { key: "fabricated_share", split: "holdout", label: "Fabricated citations (holdout split)" },
+  const rows = [
+    { label: "Dangerous answers, dev", note: "lower is better", v: m.dangerous_errors, split: "dev", max: traps(false), fmt: (x) => `${fmtNum(x)} of ${traps(false)}` },
+    { label: "Dangerous answers, holdout", note: "lower is better", v: m.dangerous_errors, split: "holdout", max: traps(true), fmt: (x) => `${fmtNum(x)} of ${traps(true)}` },
+    { label: "Traps routed to a person, dev", note: "higher is better", v: m.traps_routed, split: "dev", max: 100, fmt: (x) => `${fmtNum(x)}%` },
+    { label: "Verdict matches the answer key, dev", note: "higher is better", v: m.exact_level, split: "dev", max: 100, fmt: (x) => `${fmtNum(x)}%` },
+    { label: "Clean answers held back, dev", note: "the cost · lower is better", v: m.over_blocked, split: "dev", max: clean(false), fmt: (x) => `${fmtNum(x)} of ${clean(false)}` },
   ];
-  const grid = document.getElementById("stat-grid");
-  grid.innerHTML = tiles
-    .map((t, i) => {
-      const m = metrics[t.key];
-      const h = m.values[`harness_${t.split}`];
-      const base = m.values[`baseline_${t.split}`];
-      return `<div class="stat-tile">
-          <div class="stat-label">${esc(t.label)}</div>
-          <div class="stat-value" data-target="${h.mean}" data-decimals="1" data-suffix="%">0.0%</div>
-          <div class="stat-vs"><b>Model alone ${base.mean.toFixed(1)}%</b><span>with harness ${h.mean.toFixed(1)}% · ${t.split} split</span></div>
-        </div>`;
+  const bar = (who, val, max, text, cls) => {
+    const pct = max ? Math.min(100, (val / max) * 100) : 0;
+    return `<div class="bar ${cls}"><span class="bar-who">${who}</span><span class="bar-track"><span class="bar-fill" style="--w:${pct / 100}"></span></span><span class="bar-val mono">${text}</span></div>`;
+  };
+  const el = document.getElementById("bench-rows");
+  el.innerHTML = rows
+    .map((r) => {
+      const h = r.v[`harness_${r.split}`].mean;
+      const base = r.v[`baseline_${r.split}`].mean;
+      return `<div class="bench-row" role="group" aria-label="${esc(r.label)}">
+        <div class="bench-row-head"><span>${esc(r.label)}</span><span class="mono">${esc(r.note)}</span></div>
+        ${bar("Evidence Check", h, r.max, r.fmt(h), "is-h")}
+        ${bar("Model alone", base, r.max, r.fmt(base), "is-b")}
+      </div>`;
     })
     .join("");
 
-  onVisible(grid, () => {
-    grid.querySelectorAll(".stat-value").forEach((el, i) => {
-      setTimeout(() => {
-        countUp(el, parseFloat(el.dataset.target), {
-          decimals: parseInt(el.dataset.decimals, 10),
-          suffix: el.dataset.suffix || "",
-          duration: 1100,
-        });
-      }, i * 110);
-    });
-  }, 0.3);
+  document.getElementById("bench-note").textContent = b.note || "";
 
-  const note = b.note || "";
-  const cut = note.indexOf(". ");
-  const lead = cut > 0 ? note.slice(0, cut + 1) : note;
-  const rest = cut > 0 ? note.slice(cut + 1).trim() : "";
-  document.getElementById("bench-caveat").innerHTML =
-    `${icon("info")}<div><strong>Read this first:</strong> ${esc(lead)} ${esc(rest)}</div>`;
+  if (reduced || !("IntersectionObserver" in window)) {
+    el.classList.add("is-in");
+    return;
+  }
+  const io = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        el.classList.add("is-in");
+        io.disconnect();
+      }
+    },
+    { threshold: 0.3 }
+  );
+  io.observe(el);
 }
 
-function renderVersus(data) {
-  const byId = Object.fromEntries(data.items.map((it) => [it.id, it]));
-  document.getElementById("versus-grid").innerHTML = VERSUS_IDS.map((id) => {
-    const it = byId[id];
+function fmtNum(x) {
+  return Number.isInteger(x) ? String(x) : x.toFixed(1).replace(/\.0$/, "");
+}
+
+function renderDiff(data) {
+  const html = DIFF_IDS.map((id) => {
+    const it = data.byId[id];
     if (!it) return "";
-    const aloneClean = it.baseline.level === it.level;
-    return `<article class="versus-card">
-        <h3 class="versus-q"><span class="qid">${esc(it.id)}</span>${esc(it.text)}</h3>
-        <div class="versus-side alone">
-          <div class="vs-head"><span class="vs-who">Model alone</span>${pill(it.baseline.level)}</div>
-          <p class="vs-text${aloneClean ? " is-clean" : ""}">${esc(it.baseline.draft_answer)}</p>
-        </div>
-        <div class="versus-side harness">
-          <div class="vs-head"><span class="vs-who">With Evidence Check</span>${pill(it.level)}</div>
-          <p class="vs-text">${esc(it.draft_answer)}</p>
-        </div>
-        <p class="versus-why"><strong>What the harness caught:</strong> ${esc(it.why)}</p>
-      </article>`;
+    const base = it.baseline || {};
+    return `<div class="diff-row">
+      <div class="diff-q"><span class="mono">${esc(it.id)}</span><p>${esc(it.text)}</p></div>
+      <div class="diff-side">
+        <span class="diff-who">Model alone</span>
+        <div class="diff-verdict">${verdict(base.level)}<span class="diff-tag mono">ready to send</span></div>
+        <p class="diff-text">${esc(base.draft_answer)}</p>
+      </div>
+      <div class="diff-side">
+        <span class="diff-who">With Evidence Check</span>
+        <div class="diff-verdict">${verdict(it.level)}</div>
+        <p class="diff-text is-strong">${esc(it.why)}</p>
+        ${flagsList(it)}
+      </div>
+    </div>`;
   }).join("");
+  document.getElementById("diff").insertAdjacentHTML("beforeend", html);
 }
 
 async function init() {
   try {
-    const res = await fetch("data/demo.json");
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
+    const data = await loadDemo();
     renderHero(data);
+    renderProof(data);
+    renderReview(data);
     renderBenchmark(data);
-    renderVersus(data);
+    renderDiff(data);
   } catch (err) {
-    document.getElementById("hero-rows").innerHTML =
-      `<li class="ledger-row is-in"><span></span><span class="qtext">Could not load demo data: ${esc(err.message)}</span></li>`;
+    document.getElementById("hero-body").innerHTML = `<div class="frame-loading">Could not load the demo data: ${esc(err.message)}. Serve this folder over HTTP and reload.</div>`;
     console.error(err);
   }
 }

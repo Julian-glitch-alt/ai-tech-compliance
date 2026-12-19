@@ -5,36 +5,25 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Evidence Check — demo</title>
   <meta name="description" content="Evidence Check demo: run a recorded check on the Kestrel Cloud dataset, review flagged answers, and see the gaps.">
-  <meta name="theme-color" content="#22111b">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ff9d7a'/%3E%3Cstop offset='.5' stop-color='%23e0457b'/%3E%3Cstop offset='1' stop-color='%23c77dff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Cpath d='M9.5 16.5l4.5 4.5 8.5-9.5' fill='none' stroke='%232a0a1a' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <meta name="theme-color" content="#0F070C">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23E0457B'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11' fill='none' stroke='%230F070C' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="preload" href="fonts/Inter-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/GeistMono-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/site.css">
 </head>
-<body class="app-body">
+<body class="app">
   <a class="skip-link" href="#view">Skip to content</a>
 
   <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
-    <symbol id="i-seal" viewBox="0 0 24 24"><path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path d="m9 12 2 2 4-4"/></symbol>
-    <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
-    <symbol id="i-alert-triangle" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
-    <symbol id="i-x-octagon" viewBox="0 0 24 24"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></symbol>
-    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
-    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
-    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
-    <symbol id="i-file-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
-    <symbol id="i-quote" viewBox="0 0 24 24"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1 0 1 1 1z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z"/></symbol>
-    <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></symbol>
-    <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
-    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
-    <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol>
-    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
-    <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol>
-    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></symbol>
+    <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="m11 6-6 6 6 6"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
   </svg>
 
-  <header class="topbar app-topbar">
-    <div class="container topbar-inner">
+  <header class="appbar">
+    <div class="container appbar-inner">
       <a class="brand" href="index.html" aria-label="Evidence Check home">
-        <span class="brand-mark"><svg aria-hidden="true"><use href="#i-seal"></use></svg></span>
+        <span class="brand-mark" aria-hidden="true"></span>
         <span class="brand-text">Evidence Check</span>
       </a>
       <nav class="tabs" aria-label="Demo views">
@@ -42,20 +31,24 @@
         <a href="#/results" data-nav="results">Results</a>
         <a href="#/gaps" data-nav="gaps">Gaps</a>
       </nav>
-      <span class="topbar-spacer"></span>
-      <span class="progress-chip" id="progress-chip" aria-live="polite"></span>
+      <span class="spacer"></span>
+      <div class="progress" id="progress" aria-live="polite">
+        <span class="progress-text mono" id="progress-text">0 / 16 reviewed</span>
+        <span class="progress-line" aria-hidden="true"><span id="progress-fill"></span></span>
+      </div>
+      <button class="btn btn-ghost btn-sm" id="export-csv" type="button"><svg class="ico" aria-hidden="true"><use href="#i-download"></use></svg><span>Export CSV</span></button>
     </div>
   </header>
 
   <main class="app-main">
     <div class="container">
-      <div id="view" class="view" aria-live="polite">
-        <div class="loading-state"><span class="pipe-spinner"></span><span>Loading the recorded run…</span></div>
+      <div id="view" class="view">
+        <div class="state">Loading the recorded run…</div>
       </div>
     </div>
   </main>
 
-  <footer class="footer" style="margin-top:0">
+  <footer class="footer">
     <div class="container footer-inner">
       <span>Built during the Fireworks Ultra-fast Buildathon with Nexus. Demo data is fictional.</span>
       <span class="footer-links">
@@ -65,7 +58,7 @@
     </div>
   </footer>
 
-  <div class="toast-wrap" id="toasts" aria-live="polite" aria-atomic="false"></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
 
   <script type="module" src="js/app.js"></script>
 </body>

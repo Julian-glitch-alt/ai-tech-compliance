@@ -1,25 +1,23 @@
-// Shared vocabulary and helpers for both pages.
+// Shared vocabulary, helpers, and the UI pieces both pages render from demo.json.
+// The landing page uses the same components as the app, so what you see there is the real UI.
 
 export const VERDICTS = {
   ANSWER: {
     label: "Supported",
     code: "ANSWER",
-    icon: "check-circle",
-    cls: "answer",
+    cls: "ok",
     meaning: "Proven by a verbatim quote from your documents. Send it as drafted.",
   },
   REVIEW: {
     label: "Needs review",
     code: "REVIEW",
-    icon: "alert-triangle",
-    cls: "review",
-    meaning: "A person must decide before this is sent: the evidence conflicts, is qualified, or the answer needs approval.",
+    cls: "warn",
+    meaning: "A person decides before this is sent: the evidence conflicts, is qualified, or needs sign-off.",
   },
   CANNOT_CLAIM: {
     label: "Can't claim",
     code: "CANNOT_CLAIM",
-    icon: "x-octagon",
-    cls: "cannot",
+    cls: "stop",
     meaning: "The documents don't support this, or show it isn't true. Don't send it as a claim.",
   },
 };
@@ -88,7 +86,7 @@ export const FLAGS = {
 };
 
 export const ACTION_LABELS = { ACCEPT: "Approved", EDIT: "Edited", REJECT: "Rejected" };
-export const ACTION_CLASS = { ACCEPT: "ok", EDIT: "edit", REJECT: "reject" };
+export const ACTION_CLASS = { ACCEPT: "ok", EDIT: "edit", REJECT: "stop" };
 
 export function esc(value) {
   return String(value ?? "")
@@ -100,16 +98,39 @@ export function esc(value) {
 }
 
 export function icon(name, cls = "") {
-  return `<svg class="${cls}" aria-hidden="true" focusable="false"><use href="#i-${name}"></use></svg>`;
+  return `<svg class="ico ${cls}" aria-hidden="true" focusable="false"><use href="#i-${name}"></use></svg>`;
 }
 
-export function pill(level, { large = false } = {}) {
+/** Verdict = dot + word. Color is never the only signal. */
+export function verdict(level, { meaning = false } = {}) {
   const v = VERDICTS[level];
-  if (!v) return `<span class="pill">${esc(level || "unknown")}</span>`;
-  return `<span class="pill pill-${v.cls}${large ? " pill-lg" : ""}">${icon(v.icon)}<span>${v.label}</span></span>`;
+  if (!v) return `<span class="verdict">${esc(level || "Unknown")}</span>`;
+  return `<span class="verdict v-${v.cls}"><span class="dot" aria-hidden="true"></span><span class="v-word">${v.label}</span>${
+    meaning ? `<span class="v-meaning">${esc(v.meaning)}</span>` : ""
+  }</span>`;
 }
 
-/** Split a verdict reason into its prose and the repeated "Code check:" notes. */
+export function shortModel(model) {
+  return String(model || "").split("/").pop();
+}
+
+export function formatWhen(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+export async function loadDemo() {
+  const res = await fetch("data/demo.json");
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  data.byId = Object.fromEntries(data.items.map((it) => [it.id, it]));
+  data.sectionMap = new Map(data.sections.map((s) => [`${s.doc_id}|${s.section_id}`, s]));
+  return data;
+}
+
+/* ---------- reasons and code checks ---------- */
+
 const REVIEW_CHECK = /^(.+?) (§\S+) was last reviewed (.+), older than 12 months\.$/;
 
 /** Collapse "DOC §1 was last reviewed ..." checks that differ only by section id. */
@@ -151,23 +172,128 @@ function groupReviewChecks(checks) {
   return out.filter(Boolean);
 }
 
+/** Split a verdict reason into its prose and the repeated "Code check:" notes. */
 export function splitReason(reason) {
   const parts = String(reason || "").split("Code check:").map((s) => s.trim()).filter(Boolean);
   const checks = groupReviewChecks([...new Set(parts.slice(1))]);
   return { prose: parts[0] || "", checks };
 }
 
-/** One-line summary of a reason: the prose before any code checks. */
 export function oneLine(reason) {
   return splitReason(reason).prose;
 }
 
-export function formatWhen(iso) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+export function quoteFound(c, sectionMap) {
+  const s = sectionMap.get(`${c.doc_id}|${c.section_id}`);
+  return !!s && !!c.quote && s.text.includes(c.quote);
 }
 
-export function shortModel(model) {
-  return String(model || "").split("/").pop();
+/** The deterministic checks for an item: quote matching first, then rule findings. */
+export function checkRows(it, sectionMap) {
+  const rows = [];
+  const total = it.citations.length;
+  const found = it.citations.filter((c) => quoteFound(c, sectionMap)).length;
+  if (total) {
+    rows.push({ pass: found === total, text: `${found} of ${total} quote${total === 1 ? "" : "s"} matched word for word` });
+  } else {
+    rows.push({ pass: false, text: "No quote cited, so nothing can be verified" });
+  }
+  splitReason(it.reason).checks.forEach((c) => rows.push({ pass: false, text: c.replace(/\.$/, "") }));
+  return rows;
+}
+
+export function checksHtml(rows) {
+  return `<ul class="checks">${rows
+    .map(
+      (r) => `<li class="${r.pass ? "is-pass" : "is-fail"}"><span class="mark" aria-hidden="true">${r.pass ? "✓" : "✗"}</span><span class="sr-only">${
+        r.pass ? "Passed: " : "Failed: "
+      }</span><span>${esc(r.text)}</span></li>`
+    )
+    .join("")}</ul>`;
+}
+
+/* ---------- source viewer ---------- */
+
+export function highlight(text, quotes) {
+  const ranges = [];
+  const missing = [];
+  quotes.forEach((q) => {
+    let from = 0;
+    let found = false;
+    if (q) {
+      while ((from = text.indexOf(q, from)) !== -1) {
+        ranges.push([from, from + q.length]);
+        from += q.length;
+        found = true;
+      }
+    }
+    if (!found) missing.push(q);
+  });
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged = [];
+  for (const r of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+    else merged.push([...r]);
+  }
+  let out = "";
+  let pos = 0;
+  for (const [a, b] of merged) {
+    out += esc(text.slice(pos, a)) + "<mark>" + esc(text.slice(a, b)) + "</mark>";
+    pos = b;
+  }
+  out += esc(text.slice(pos));
+  return { html: out, missing };
+}
+
+/** Group an item's citations by document section, keeping citation order. */
+export function citationGroups(it) {
+  const groups = new Map();
+  it.citations.forEach((c) => {
+    const key = `${c.doc_id}|${c.section_id}`;
+    if (!groups.has(key)) groups.set(key, { doc_id: c.doc_id, section_id: c.section_id, quotes: [], verified: true });
+    const g = groups.get(key);
+    g.quotes.push(c.quote);
+    g.verified = g.verified && !!c.verified;
+  });
+  return [...groups.values()];
+}
+
+/** One cited section: reference, verified badge, title and date, full text with the quotes highlighted. */
+export function sourceDocHtml(g, sectionMap) {
+  const s = sectionMap.get(`${g.doc_id}|${g.section_id}`);
+  if (!s) {
+    return `<div class="src">
+      <div class="src-top">
+        <span class="src-ref">${esc(g.doc_id)} <span>${esc(g.section_id)}</span></span>
+        <span class="badge is-fail"><span aria-hidden="true">✗</span> Quote not found</span>
+      </div>
+      <div class="src-title">This section is not in the document set.</div>
+      <div class="src-text">${esc(g.quotes.join("\n\n"))}</div>
+    </div>`;
+  }
+  const { html, missing } = highlight(s.text, g.quotes);
+  const ok = missing.length === 0 && g.verified;
+  const isConfig = s.source_type === "CONFIG";
+  const kind = isConfig ? "Live config" : s.doc_id === "PRIOR" ? "Prior answer" : "Document";
+  return `<div class="src${isConfig ? " is-config" : ""}">
+    <div class="src-top">
+      <span class="src-ref">${esc(s.doc_id)} <span>${esc(s.section_id)}</span></span>
+      <span class="badge ${ok ? "is-pass" : "is-fail"}"><span aria-hidden="true">${ok ? "✓" : "✗"}</span> ${ok ? "Verified by code" : "Quote not found"}</span>
+    </div>
+    <div class="src-title">${esc(s.title)}<span class="src-meta">${kind}${s.doc_date ? ` · ${esc(s.doc_date)}` : ""}</span></div>
+    <div class="src-text">${html}</div>
+    ${missing.length ? `<div class="src-missing">Not found word for word: “${esc(missing[0])}”</div>` : ""}
+  </div>`;
+}
+
+export function askHtml(it) {
+  if (it.level === "ANSWER" || !(it.ask_whom || it.ask_what)) return "";
+  return `<div class="ask">
+    <div class="ask-label">Before this can be sent</div>
+    <dl class="ask-grid">
+      <dt>Ask</dt><dd class="ask-who">${esc(it.ask_whom || "The owner of this area")}</dd>
+      <dt>Question</dt><dd>${esc(it.ask_what || "")}</dd>
+    </dl>
+  </div>`;
 }

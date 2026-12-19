@@ -7,11 +7,17 @@ import {
   ACTION_CLASS,
   esc,
   icon,
-  pill,
+  verdict,
   splitReason,
   oneLine,
   formatWhen,
   shortModel,
+  loadDemo,
+  checkRows,
+  checksHtml,
+  citationGroups,
+  sourceDocHtml,
+  askHtml,
 } from "./shared.js";
 
 const STORE_KEY = "evidence-check:reviews:v1";
@@ -62,7 +68,7 @@ function setReviewerName(name) {
 }
 
 function reviewedIds() {
-  return Object.keys(reviews).filter((id) => Array.isArray(reviews[id]) && reviews[id].length);
+  return Object.keys(reviews).filter((id) => BY_ID[id] && Array.isArray(reviews[id]) && reviews[id].length);
 }
 
 function latestReview(id) {
@@ -80,13 +86,14 @@ function toast(message, ok = true) {
   const wrap = document.getElementById("toasts");
   if (!wrap) return;
   const el = document.createElement("div");
-  el.className = "toast";
+  el.className = `toast${ok ? "" : " is-warn"}`;
   el.setAttribute("role", "status");
-  el.innerHTML = `${icon(ok ? "check-circle" : "info")}<span>${esc(message)}</span>`;
+  el.innerHTML = `<span class="toast-mark" aria-hidden="true">${ok ? "✓" : "!"}</span><span>${esc(message)}</span>`;
   wrap.appendChild(el);
+  requestAnimationFrame(() => el.classList.add("is-in"));
   setTimeout(() => {
-    el.classList.add("out");
-    setTimeout(() => el.remove(), 280);
+    el.classList.remove("is-in");
+    setTimeout(() => el.remove(), 220);
   }, 3200);
 }
 
@@ -94,109 +101,79 @@ function toast(message, ok = true) {
 
 function startHtml() {
   const ds = DATA.datasets[0];
+  const d = DATA.dataset;
   const stages = [
-    {
-      icon: "file-text",
-      name: "Read the documents",
-      desc: `${DATA.dataset.section_count} sections from ${DATA.dataset.doc_count} sources: policies, a config export, and prior answers.`,
-    },
-    {
-      icon: "quote",
-      name: "Draft answers with quotes",
-      desc: `The model answers ${DATA.dataset.item_count} questions and must cite the exact sentence it relied on.`,
-    },
-    {
-      icon: "code",
-      name: "Verify quotes and apply rules",
-      desc: "Code checks every quote word for word, then flags stale, narrow, or conflicting evidence.",
-    },
-    {
-      icon: "user",
-      name: "Review only what's flagged",
-      desc: "Only answers a person must decide come to you, with who to ask and what to ask.",
-    },
+    ["Read the documents", `${d.section_count} sections from ${d.doc_count} sources: policies, a config export, and prior answers.`],
+    ["Draft answers with quotes", `The model answers ${d.item_count} questions and must cite the exact sentence it relied on.`],
+    ["Verify quotes and apply rules", "Code checks every quote word for word, then flags stale, narrow, or conflicting evidence."],
+    ["Sort into three verdicts", "Only answers a person must decide come to you, with who to ask and what to ask."],
   ];
   return `
-  <div class="page-head">
-    <div>
-      <h1>Run an evidence check</h1>
-      <p class="sub">Pick the documents and questionnaire, then let the engine draft, verify, and sort every answer into one of three verdicts.</p>
-    </div>
-  </div>
-  <div class="start-grid">
-    <section class="card start-card" aria-label="Check setup">
+  <div class="start">
+    <header class="page-head">
+      <h1 class="page-title">Run an evidence check</h1>
+      <p class="page-meta mono">Recorded run · ${esc(shortModel(DATA.run.model))} · ${esc(DATA.run.today)}</p>
+    </header>
+    <section class="panel" aria-label="Check setup">
       <div class="field">
-        <div class="field-label"><span class="step-n">01</span>Dataset</div>
-        <label class="dataset-option">
+        <div class="field-label mono">01 Dataset</div>
+        <label class="option">
           <input type="radio" name="dataset" value="${esc(ds.id)}" checked>
-          <span class="dataset-radio" aria-hidden="true"></span>
-          <span>
-            <span class="dataset-name">${esc(ds.name)} <span class="chip chip-soft">Only dataset in this demo</span></span>
-            <span class="dataset-desc">${esc(ds.description)}</span>
-            <span class="dataset-meta">${DATA.dataset.item_count} questions · ${DATA.dataset.section_count} sections · ${DATA.dataset.doc_count} sources · ${DATA.dataset.trap_count} traps</span>
+          <span class="option-body">
+            <span class="option-name">${esc(ds.name)}</span>
+            <span class="option-desc">${esc(ds.description)}</span>
+            <span class="option-meta mono">${d.item_count} questions · ${d.section_count} sections · ${d.doc_count} sources · ${d.trap_count} traps</span>
           </span>
         </label>
       </div>
       <div class="field">
-        <label class="field-label" for="customer-context"><span class="step-n">02</span>Who is asking?</label>
-        <textarea id="customer-context" rows="3" placeholder="e.g. EU bank, procurement review">${esc(ds.customer_context_default)}</textarea>
-        <p class="field-hint">This goes into the model prompt so drafts match the customer's context. It never changes what the code will verify.</p>
+        <label class="field-label mono" for="customer-context">02 Who is asking?</label>
+        <textarea id="customer-context" rows="2" placeholder="e.g. EU bank, procurement review">${esc(ds.customer_context_default)}</textarea>
+        <p class="hint">Goes into the model prompt so drafts fit the customer. It never changes what code verifies.</p>
       </div>
       <div class="start-actions">
-        <button class="btn btn-primary" id="run-btn" type="button">${icon("play")}<span>Run check</span></button>
-        <a class="link-quiet" href="#/results">Skip to the recorded results</a>
-      </div>
-      <div class="start-note">
-        ${icon("info")}
-        <div><strong>Live runs use the Python engine; this hosted demo replays a recorded run.</strong> The verdicts, quotes, and drafts you are about to see were produced by the engine against the Kestrel Cloud dataset and saved in <span class="mono">runs/</span>.</div>
+        <button class="btn btn-primary" id="run-btn" type="button">Run check</button>
+        <a class="link" href="#/results">Skip to the recorded results</a>
       </div>
     </section>
-    <aside class="card pipeline-card" aria-label="Pipeline">
-      <h2>What happens when you run</h2>
-      <ol class="pipe-list" id="pipe-list">
-        ${stages
-          .map(
-            (s) => `<li class="pipe-step" data-step>
-              <span class="p-ico">${icon(s.icon)}</span>
-              <div><div class="p-name">${esc(s.name)}</div><div class="p-desc">${esc(s.desc)}</div></div>
-              <span class="p-state">Waiting</span>
-            </li>`
-          )
-          .join("")}
-      </ol>
-      <div class="pipe-progress" aria-hidden="true"><span id="pipe-bar"></span></div>
-    </aside>
+    <ol class="stages" id="stages" aria-label="What happens when you run">
+      ${stages
+        .map(
+          ([name, desc], i) => `<li class="stage" data-step>
+            <span class="stage-n mono">0${i + 1}</span>
+            <div><div class="stage-name">${esc(name)}</div><div class="stage-desc">${esc(desc)}</div></div>
+            <span class="stage-state mono">Waiting</span>
+          </li>`
+        )
+        .join("")}
+    </ol>
+    <p class="footnote">This hosted demo replays a run the Python engine recorded against the Kestrel Cloud dataset. Live runs use the engine directly.</p>
   </div>`;
 }
 
 function setStepState(el, step) {
-  const stateEl = el.querySelector(".p-state");
+  const stateEl = el.querySelector(".stage-state");
   el.classList.toggle("is-active", step === "active");
   el.classList.toggle("is-done", step === "done");
-  if (step === "active") stateEl.innerHTML = `<span class="pipe-spinner" aria-label="Running"></span>`;
-  else if (step === "done") stateEl.innerHTML = icon("check");
-  else stateEl.textContent = "Waiting";
+  stateEl.innerHTML =
+    step === "active" ? `<span class="spinner" aria-hidden="true"></span>Running` : step === "done" ? "Done" : "Waiting";
 }
 
 function bindStart() {
   const btn = document.getElementById("run-btn");
-  if (!btn) return;
-  btn.addEventListener("click", () => runCheck(btn));
+  if (btn) btn.addEventListener("click", () => runCheck(btn));
 }
 
 async function runCheck(btn) {
   if (running) return;
   running = true;
-  const steps = [...document.querySelectorAll("#pipe-list .pipe-step")];
-  const bar = document.getElementById("pipe-bar");
-  const durations = reduced ? [180, 180, 180, 180] : [700, 950, 800, 650];
-
+  const steps = [...document.querySelectorAll("#stages .stage")];
+  const durations = reduced ? [160, 160, 160, 160] : [650, 900, 750, 600];
   btn.disabled = true;
-  btn.innerHTML = `<span class="pipe-spinner"></span><span>Running check…</span>`;
+  btn.innerHTML = `<span class="spinner" aria-hidden="true"></span>Running check…`;
 
   for (let i = 0; i < steps.length; i++) {
     steps.forEach((el, j) => setStepState(el, j < i ? "done" : j === i ? "active" : "waiting"));
-    bar.style.width = `${(i / steps.length) * 100}%`;
     await sleep(durations[i]);
     if (!document.body.contains(steps[i])) {
       running = false;
@@ -204,15 +181,11 @@ async function runCheck(btn) {
     }
   }
   steps.forEach((el) => setStepState(el, "done"));
-  bar.style.width = "100%";
-  await sleep(reduced ? 120 : 420);
-  if (!document.body.contains(bar)) {
-    running = false;
-    return;
-  }
+  await sleep(reduced ? 100 : 300);
+  running = false;
+  if (!document.body.contains(btn)) return;
   const c = DATA.summary.harness;
   toast(`Check complete: ${c.ANSWER} supported, ${c.REVIEW} need review, ${c.CANNOT_CLAIM} can't claim`);
-  running = false;
   location.hash = "#/results";
 }
 
@@ -222,38 +195,32 @@ function resultsHtml() {
   const c = DATA.summary.harness;
   const total = ITEMS.length;
   const attention = total - c.ANSWER;
-  const tile = (lvl, cls, icoName, sub) => `
-    <button class="summary-tile t-${cls}" type="button" data-level="${lvl}" aria-pressed="false">
-      <span class="t-ico">${icon(icoName)}</span>
-      <span class="t-body">
-        <span class="t-num">${c[lvl]}</span>
-        <span class="t-lbl">${VERDICTS[lvl].label}</span>
-        <span class="t-sub">${sub}</span>
-      </span>
+  const tile = (lvl, sub) => `
+    <button class="tile" type="button" data-level="${lvl}" aria-pressed="false">
+      ${verdict(lvl)}
+      <span class="tile-num">${c[lvl]}</span>
+      <span class="tile-sub">${sub}</span>
     </button>`;
   return `
-  <div class="page-head">
-    <div>
-      <h1>Results</h1>
-      <p class="sub">${esc(DATA.dataset.name)} · ${total} questions checked against ${DATA.dataset.section_count} document sections. <span class="mono">${esc(shortModel(DATA.run.model))}</span>, recorded ${esc(DATA.run.today)}.</p>
-    </div>
-    <button class="btn btn-ghost btn-sm" id="export-csv" type="button">${icon("download")}Export CSV</button>
+  <header class="page-head">
+    <h1 class="page-title">Results</h1>
+    <p class="page-meta mono">${esc(DATA.dataset.name)} · ${total} questions · ${DATA.dataset.section_count} sections · ${esc(shortModel(DATA.run.model))} · ${esc(DATA.run.today)}</p>
+  </header>
+  <div class="tiles" role="group" aria-label="Filter by verdict">
+    ${tile("ANSWER", "Send as drafted")}
+    ${tile("REVIEW", "A person decides first")}
+    ${tile("CANNOT_CLAIM", "Don't claim it")}
   </div>
-  <div class="summary-tiles" role="group" aria-label="Filter by verdict">
-    ${tile("ANSWER", "answer", "check-circle", "Send as drafted · ANSWER")}
-    ${tile("REVIEW", "review", "alert-triangle", "A person decides · REVIEW")}
-    ${tile("CANNOT_CLAIM", "cannot", "x-octagon", "Don't claim it · CANNOT_CLAIM")}
-  </div>
-  <div class="table-toolbar">
-    <div class="filters" role="group" aria-label="Filter results">
+  <div class="toolbar">
+    <div class="subtabs" role="group" aria-label="Filter results">
       <button type="button" data-filter="all" aria-pressed="true">All <span class="count">${total}</span></button>
       <button type="button" data-filter="attention" aria-pressed="false">Needs attention <span class="count">${attention}</span></button>
     </div>
-    <span class="page-head-sub" id="table-count" style="font-size:14px;color:var(--faint)"></span>
+    <span class="toolbar-count mono" id="table-count"></span>
   </div>
-  <div class="q-table">
-    <div class="q-head" aria-hidden="true"><span>ID</span><span>Question</span><span>Verdict</span><span>Why</span><span></span></div>
-    <div id="q-rows"></div>
+  <div class="table" role="table" aria-label="Questionnaire results">
+    <div class="tr th" role="row"><span role="columnheader">ID</span><span role="columnheader">Question</span><span role="columnheader">Verdict</span><span role="columnheader">Why</span><span aria-hidden="true"></span></div>
+    <div id="rows" role="rowgroup"></div>
   </div>`;
 }
 
@@ -264,59 +231,56 @@ function filteredItems() {
 }
 
 function renderRows() {
-  const rowsEl = document.getElementById("q-rows");
+  const rowsEl = document.getElementById("rows");
   if (!rowsEl) return;
   const list = filteredItems();
-  if (!list.length) {
-    rowsEl.innerHTML = `<div class="q-empty">No items match this filter.</div>`;
-  } else {
-    rowsEl.innerHTML = list
-      .map((it, i) => {
-        const rev = latestReview(it.id);
-        return `<a class="q-row" href="#/item/${encodeURIComponent(it.id)}" style="--i:${i}">
-          <span class="q-id">${esc(it.id)}${it.trap ? `<span class="trap">${esc(it.trap)}</span>` : ""}</span>
-          <span class="q-text">${esc(it.text)}${rev ? `<span class="reviewed-tag">${icon("check")}${esc(ACTION_LABELS[rev.human_action])}</span>` : ""}</span>
-          <span class="q-pill">${pill(it.level)}</span>
-          <span class="q-why">${esc(oneLine(it.reason))}</span>
-          <span class="q-go">${icon("chevron-right")}</span>
+  rowsEl.innerHTML = list.length
+    ? list
+        .map((it) => {
+          const rev = latestReview(it.id);
+          return `<a class="tr row v-${VERDICTS[it.level].cls}" role="row" href="#/item/${encodeURIComponent(it.id)}">
+          <span class="td-id mono" role="cell">${esc(it.id)}</span>
+          <span class="td-q" role="cell">${esc(it.text)}${rev ? `<span class="reviewed mono">${esc(ACTION_LABELS[rev.human_action])}</span>` : ""}</span>
+          <span class="td-v" role="cell">${verdict(it.level)}</span>
+          <span class="td-why" role="cell">${esc(oneLine(it.reason))}</span>
+          <span class="td-go" aria-hidden="true">${icon("chevron-right")}</span>
         </a>`;
-      })
-      .join("");
-  }
+        })
+        .join("")
+    : `<div class="state">No items match this filter.</div>`;
   const count = document.getElementById("table-count");
-  if (count) count.textContent = `Showing ${list.length} of ${ITEMS.length} items`;
+  if (count) count.textContent = `${list.length} of ${ITEMS.length}`;
   syncFilterButtons();
 }
 
 function syncFilterButtons() {
-  document.querySelectorAll(".filters [data-filter]").forEach((b) => {
+  document.querySelectorAll(".subtabs [data-filter]").forEach((b) => {
     b.setAttribute("aria-pressed", String(b.dataset.filter === state.filter));
   });
-  document.querySelectorAll(".summary-tile[data-level]").forEach((b) => {
+  document.querySelectorAll(".tile[data-level]").forEach((b) => {
     b.setAttribute("aria-pressed", String(b.dataset.level === state.filter));
   });
 }
 
 function bindResults() {
-  document.querySelectorAll(".filters [data-filter]").forEach((b) => {
+  document.querySelectorAll(".subtabs [data-filter]").forEach((b) => {
     b.addEventListener("click", () => {
       state.filter = b.dataset.filter;
       renderRows();
     });
   });
-  document.querySelectorAll(".summary-tile[data-level]").forEach((b) => {
+  document.querySelectorAll(".tile[data-level]").forEach((b) => {
     b.addEventListener("click", () => {
       const lvl = b.dataset.level;
       state.filter = state.filter === lvl ? "all" : lvl;
       renderRows();
     });
   });
-  const exportBtn = document.getElementById("export-csv");
-  if (exportBtn) exportBtn.addEventListener("click", exportCsv);
   renderRows();
 }
 
 function exportCsv() {
+  if (!DATA) return;
   const head = ["id", "question", "level", "draft_answer", "citations", "flags", "ask_whom", "ask_what"];
   const rows = ITEMS.map((it) => [
     it.id,
@@ -345,113 +309,28 @@ function exportCsv() {
 
 /* ---------- item view ---------- */
 
-function sectionHasQuote(c) {
-  const s = SECTIONS.get(`${c.doc_id}|${c.section_id}`);
-  return !!s && s.text.includes(c.quote);
-}
-
-function highlight(text, quotes) {
-  const ranges = [];
-  const missing = [];
-  quotes.forEach((q) => {
-    let from = 0;
-    let found = false;
-    if (q) {
-      while ((from = text.indexOf(q, from)) !== -1) {
-        ranges.push([from, from + q.length]);
-        from += q.length;
-        found = true;
-      }
-    }
-    if (!found) missing.push(q);
-  });
-  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
-  const merged = [];
-  for (const r of ranges) {
-    const last = merged[merged.length - 1];
-    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
-    else merged.push([...r]);
-  }
-  let out = "";
-  let pos = 0;
-  for (const [a, b] of merged) {
-    out += esc(text.slice(pos, a)) + "<mark>" + esc(text.slice(a, b)) + "</mark>";
-    pos = b;
-  }
-  out += esc(text.slice(pos));
-  return { html: out, missing };
-}
-
-function sourceHtml(it) {
-  const groups = new Map();
-  it.citations.forEach((c) => {
-    const key = `${c.doc_id}|${c.section_id}`;
-    if (!groups.has(key)) groups.set(key, { doc_id: c.doc_id, section_id: c.section_id, quotes: [], verified: true });
-    const g = groups.get(key);
-    g.quotes.push(c.quote);
-    g.verified = g.verified && !!c.verified;
-  });
-
-  let body;
-  if (!groups.size) {
-    body = `<div class="source-empty">${icon("file-text")}<strong>No source section is cited</strong>Nothing in the documents backs this item, so it was routed to a person instead of answered.</div>`;
-  } else {
-    body = `<div class="source-list">${[...groups.values()]
-      .map((g) => {
-        const s = SECTIONS.get(`${g.doc_id}|${g.section_id}`);
-        if (!s) {
-          return `<div class="source-doc">
-            <div class="source-doc-top">
-              <div class="source-ref"><span class="doc-id">${esc(g.doc_id)}</span><span class="sec-id">${esc(g.section_id)}</span></div>
-              <span class="verify-badge bad">${icon("x")}Quote not found</span>
-            </div>
-            <div class="source-title">This section is not in the document set.</div>
-            <div class="source-text">${esc(g.quotes.join("\n\n"))}</div>
-          </div>`;
-        }
-        const { html, missing } = highlight(s.text, g.quotes);
-        const ok = missing.length === 0 && g.verified;
-        const isConfig = s.source_type === "CONFIG";
-        const isPrior = s.doc_id === "PRIOR";
-        const stype = isConfig
-          ? `<span class="stype stype-config">CONFIG</span>`
-          : isPrior
-            ? `<span class="stype stype-prior">PRIOR ANSWER</span>`
-            : `<span class="stype">${esc(s.source_type)}</span>`;
-        return `<div class="source-doc${isConfig ? " is-config" : ""}">
-          <div class="source-doc-top">
-            <div class="source-ref"><span class="doc-id">${esc(s.doc_id)}</span><span class="sec-id">${esc(s.section_id)}</span>${stype}</div>
-            <span class="verify-badge ${ok ? "ok" : "bad"}">${icon(ok ? "check" : "x")}${ok ? "Verified by code" : "Quote not found"}</span>
-          </div>
-          <div class="source-title">${esc(s.title)}${s.doc_date ? ` · dated ${esc(s.doc_date)}` : ""}</div>
-          <div class="source-text">${html}</div>
-          ${missing.length ? `<div class="source-missing">${icon("x")}<span>Not found word for word: “${esc(missing[0])}”</span></div>` : ""}
-        </div>`;
-      })
-      .join("")}</div>`;
-  }
-
-  return `<aside class="card source-card" aria-label="Source documents">
-    <div class="source-head">
-      <h2>${icon("file-text")}Source documents</h2>
-      <span class="count">${groups.size} cited section${groups.size === 1 ? "" : "s"}</span>
-    </div>
+function sourcesHtml(it) {
+  const groups = citationGroups(it);
+  const body = groups.length
+    ? `<div class="src-list">${groups.map((g) => sourceDocHtml(g, SECTIONS)).join("")}</div>`
+    : `<div class="src-empty"><strong>No source section is cited.</strong> Nothing in the documents backs this item, so it was routed to a person instead of answered.</div>`;
+  return `<aside class="sources" aria-label="Source documents">
+    <div class="block-head"><h2 class="block-title">Sources</h2><span class="mono muted">${groups.length} cited section${groups.length === 1 ? "" : "s"}</span></div>
     ${body}
-    <p class="source-foot">Highlighted text is the model's quote. Code matched each quote word for word against the stored document before setting the badge.</p>
+    <p class="footnote">Highlighted text is the model's quote. Code matched each quote word for word against the stored document before setting the badge.</p>
   </aside>`;
 }
 
 function historyHtml(id) {
   const list = (reviews[id] || []).slice().reverse();
   if (!list.length) {
-    return `<p class="history-empty">No reviews yet. Nothing is final until a person approves, edits, or rejects it.</p>`;
+    return `<p class="muted small">No reviews yet. Nothing is final until a person approves, edits, or rejects it.</p>`;
   }
-  return `<ul class="history-list">${list
+  return `<ul class="history">${list
     .map(
-      (e) => `<li class="history-item a-${esc(e.human_action)}">
-        <span class="h-act">${esc(ACTION_LABELS[e.human_action] || e.human_action)}</span>
-        <span><span class="h-who">${esc(e.reviewer)}</span> · <span class="h-when">${esc(formatWhen(e.timestamp))}</span></span>
-        <div class="h-answer">${e.final_answer ? esc(e.final_answer) : "Rejected — no answer will be sent."}</div>
+      (e) => `<li class="h-${ACTION_CLASS[e.human_action] || "edit"}">
+        <div class="h-top"><span class="h-act">${esc(ACTION_LABELS[e.human_action] || e.human_action)}</span><span class="mono muted">${esc(e.reviewer)} · ${esc(formatWhen(e.timestamp))}</span></div>
+        <div class="h-answer">${e.final_answer ? esc(e.final_answer) : "Rejected. No answer will be sent."}</div>
       </li>`
     )
     .join("")}</ul>`;
@@ -461,126 +340,102 @@ function aloneHtml(it) {
   const base = it.baseline || {};
   if (!base.level) return "";
   const same = base.level === it.level;
-  return `<details class="alone-details">
-    <summary>${icon("chevron-right", "chev")}<span>Model alone said:</span>${pill(base.level)}</summary>
+  return `<details class="alone">
+    <summary><span class="alone-chev" aria-hidden="true">${icon("chevron-right")}</span><span>Model alone said</span>${verdict(base.level)}</summary>
     <div class="alone-body">
-      <p class="alone-note">Same model, same question, plain prompt, no code checks. It returned <strong>${esc(VERDICTS[base.level]?.label || base.level)}</strong> (${esc(base.level)}). ${same ? "The harness reached the same verdict on this item." : "The harness changed this verdict."}</p>
-      <p class="alone-text${same ? " is-clean" : ""}">${esc(base.draft_answer || "")}</p>
+      <p class="muted small">Same model, same question, plain prompt, no code checks. ${same ? "The harness reached the same verdict." : "The harness changed this verdict."}</p>
+      <p class="alone-text">${esc(base.draft_answer || "")}</p>
     </div>
   </details>`;
 }
 
 function itemHtml(it) {
   const v = VERDICTS[it.level];
-  const downgraded = it.level !== "ANSWER";
-  const { prose, checks } = splitReason(it.reason);
+  const blocked = it.level !== "ANSWER";
+  const { prose } = splitReason(it.reason);
   const idx = ITEMS.findIndex((x) => x.id === it.id);
   const prev = ITEMS[idx - 1];
   const next = ITEMS[idx + 1];
-  const found = it.citations.filter(sectionHasQuote).length;
-  const hasAsk = it.level !== "ANSWER" && (it.ask_whom || it.ask_what);
-
-  const askBox = hasAsk
-    ? `<div class="ask-box">
-        <span class="ask-ico">${icon("user")}</span>
-        <div class="ask-title">Before this can be sent</div>
-        <div class="ask-who"><span class="aw-k">Ask whom</span>${esc(it.ask_whom || "The owner of this area")}</div>
-        <div class="ask-what"><span class="aw-k">Ask what</span>${esc(it.ask_what || "")}</div>
-      </div>`
-    : "";
 
   return `
   <div class="item-top">
-    <a class="link-quiet" href="#/results">${icon("arrow-left")}All results</a>
-    <div class="item-nav">
-      ${prev ? `<a class="btn btn-ghost btn-sm" href="#/item/${encodeURIComponent(prev.id)}">Previous · ${esc(prev.id)}</a>` : ""}
-      ${next ? `<a class="btn btn-ghost btn-sm" href="#/item/${encodeURIComponent(next.id)}">Next · ${esc(next.id)}</a>` : ""}
+    <a class="link link-back" href="#/results">${icon("arrow-left")}All results</a>
+    <div class="item-nav mono">
+      ${prev ? `<a href="#/item/${encodeURIComponent(prev.id)}" aria-label="Previous question ${esc(prev.id)}">‹ ${esc(prev.id)}</a>` : `<span></span>`}
+      <span class="muted">${idx + 1} of ${ITEMS.length}</span>
+      ${next ? `<a href="#/item/${encodeURIComponent(next.id)}" aria-label="Next question ${esc(next.id)}">${esc(next.id)} ›</a>` : `<span></span>`}
     </div>
   </div>
   <div class="item-grid">
     <div class="item-main">
-      <article class="card item-card">
-        <div class="item-meta">
-          <span class="qid">${esc(it.id)}</span>
-          <span class="chip">${esc(it.topic)}</span>
-          ${it.trap ? `<span class="chip chip-soft"><strong>Trap ${esc(it.trap)}</strong></span>` : ""}
-          ${it.holdout ? `<span class="chip">Holdout</span>` : ""}
-        </div>
+      <article class="item v-${v.cls}">
+        <p class="item-meta mono">${esc(it.id)} · ${esc(it.topic)}${it.trap ? ` · trap ${esc(it.trap)}` : ""}${it.holdout ? " · holdout" : ""}</p>
         <h1 class="item-q">${esc(it.text)}</h1>
-        <div class="level-banner lv-${v.cls}">
-          ${icon(v.icon, "lb-ico")}
-          <div>
-            <div class="lb-title">${v.label} <code>${v.code}</code></div>
-            <div class="lb-meaning">${v.meaning}</div>
-          </div>
-        </div>
-        <div class="block-label">Why</div>
-        <p class="reason-text">${esc(prose)}</p>
-        ${
-          checks.length
-            ? `<ul class="code-checks">${checks
-                .map((c) => `<li>${icon("code")}<span class="cc-tag">Code check</span><span>${esc(c)}</span></li>`)
-                .join("")}</ul>`
-            : ""
-        }
+        <div class="item-verdict">${verdict(it.level, { meaning: true })}</div>
+
+        <section class="block">
+          <h2 class="block-title">Why</h2>
+          <p class="reason">${esc(prose)}</p>
+        </section>
+
+        <section class="block">
+          <h2 class="block-title">Code checks</h2>
+          ${checksHtml(checkRows(it, SECTIONS))}
+        </section>
+
         ${
           it.flags.length
-            ? `<div class="flags-row">${it.flags
-                .map((f) => `<span class="chip chip-warn">${esc(FLAGS[f]?.label || f)} <code>${esc(f)}</code></span>`)
-                .join("")}</div>`
+            ? `<section class="block">
+                <h2 class="block-title">Flags</h2>
+                <ul class="flags flags-full">${it.flags
+                  .map(
+                    (f) => `<li><span class="flag-name">${esc(FLAGS[f]?.label || f)}</span><code>${esc(f)}</code><span class="flag-desc">${esc(FLAGS[f]?.desc || "")}</span></li>`
+                  )
+                  .join("")}</ul>
+              </section>`
             : ""
         }
-        <div class="draft-box${downgraded ? " is-void" : ""}">
-          <div class="block-label">AI draft
-            ${downgraded ? `<span class="tag tag-blocked">blocked by code</span>` : `<span class="tag tag-ok">verified · ready to send</span>`}
-          </div>
-          <p class="draft-text">${esc(it.draft_answer || "")}</p>
-          <div class="draft-foot">${
-            it.citations.length
-              ? `${found} of ${it.citations.length} cited quote${it.citations.length === 1 ? "" : "s"} matched word for word.`
-              : "No quotes cited."
-          } ${downgraded ? "Struck through because this wording is not cleared to send as drafted." : ""}</div>
-        </div>
-        ${askBox}
+
+        <section class="block">
+          <h2 class="block-title">AI draft <span class="tag ${blocked ? "is-fail" : "is-pass"}">${blocked ? "Not cleared to send as written" : "Verified · ready to send"}</span></h2>
+          <p class="draft${blocked ? " is-struck" : ""}">${esc(it.draft_answer || "")}</p>
+        </section>
+
+        ${askHtml(it)}
       </article>
 
-      <article class="card review-card" id="review-card" aria-label="Your decision">
-        <div class="block-label">Your decision</div>
-        <div class="review-row">
+      <section class="decision" id="decision" aria-labelledby="decision-h">
+        <h2 class="block-title" id="decision-h">Your decision</h2>
+        <div class="decision-who">
           <label for="reviewer-name">Reviewer</label>
           <input type="text" id="reviewer-name" placeholder="Your name" value="${esc(getReviewerName())}" autocomplete="name" maxlength="60">
-          <span class="hint" style="font-size:13px;color:var(--faint)">Reviews are saved in this browser only.</span>
+          <span class="muted small">Saved in this browser only.</span>
         </div>
-        <label class="sr-only" for="final-answer">Final answer</label>
+        <label class="field-label mono" for="final-answer">Final answer</label>
         <textarea id="final-answer" rows="5" spellcheck="true">${esc(it.draft_answer || "")}</textarea>
-        <div class="review-actions">
-          <button class="btn btn-approve btn-sm" type="button" data-action="ACCEPT">${icon("check")}Approve</button>
-          <button class="btn btn-edit btn-sm" type="button" data-action="EDIT">${icon("edit")}Edit</button>
-          <button class="btn btn-reject btn-sm" type="button" data-action="REJECT">${icon("x")}Reject</button>
-          <span class="hint">Approve sends the text above. Edit saves your changes as the final answer. Reject sends nothing.</span>
+        <div class="decision-actions">
+          <button class="btn btn-sm btn-approve" type="button" data-action="ACCEPT">Approve</button>
+          <button class="btn btn-sm btn-quiet" type="button" data-action="EDIT">Save edit</button>
+          <button class="btn btn-sm btn-reject" type="button" data-action="REJECT">Reject</button>
+          <span class="muted small">Approve sends the text above. Save edit records your wording. Reject sends nothing.</span>
         </div>
         <div id="review-flash" aria-live="polite"></div>
-        <div class="history">
-          <h3>Review history</h3>
-          <div id="review-history">${historyHtml(it.id)}</div>
-        </div>
-      </article>
+        <h3 class="history-title">Review history</h3>
+        <div id="review-history">${historyHtml(it.id)}</div>
+      </section>
 
       ${aloneHtml(it)}
     </div>
-    ${sourceHtml(it)}
+    ${sourcesHtml(it)}
   </div>`;
 }
 
 function missingHtml(id) {
-  return `<div class="error-state">
-    <strong>No question called “${esc(id)}”</strong>
-    This item is not in the recorded run. <a href="#/results" style="text-decoration:underline">Back to results</a>
-  </div>`;
+  return `<div class="state"><strong>No question called “${esc(id)}”.</strong> This item is not in the recorded run. <a class="link" href="#/results">Back to results</a></div>`;
 }
 
 function bindItem(it) {
-  document.querySelectorAll(".review-actions [data-action]").forEach((btn) => {
+  document.querySelectorAll(".decision-actions [data-action]").forEach((btn) => {
     btn.addEventListener("click", () => doAction(btn.dataset.action, it));
   });
   const nameInput = document.getElementById("reviewer-name");
@@ -593,7 +448,7 @@ function doAction(action, it) {
   const reviewer = (nameInput.value || "").trim();
   if (!reviewer) {
     nameInput.focus();
-    toast("Add your name first — every review records who decided.", false);
+    toast("Add your name first. Every review records who decided.", false);
     return;
   }
   setReviewerName(reviewer);
@@ -604,7 +459,7 @@ function doAction(action, it) {
   } else if (action === "EDIT") {
     if (!text) {
       answerEl.focus();
-      toast("Write the final answer, then press Edit to save it.", false);
+      toast("Write the final answer, then press Save edit.", false);
       return;
     }
     final = text;
@@ -620,15 +475,16 @@ function doAction(action, it) {
   reviews[it.id] = [...(reviews[it.id] || []), entry];
   saveReviews();
 
-  const flash = document.getElementById("review-flash");
-  flash.innerHTML = `<div class="review-flash ${ACTION_CLASS[action]}">${icon(action === "REJECT" ? "x" : "check-circle")}<span>${esc(ACTION_LABELS[action])} by ${esc(reviewer)} · ${esc(formatWhen(entry.timestamp))}</span></div>`;
+  document.getElementById("review-flash").innerHTML = `<div class="flash h-${ACTION_CLASS[action]}"><span class="mark" aria-hidden="true">${
+    action === "REJECT" ? "✗" : "✓"
+  }</span>${esc(ACTION_LABELS[action])} by ${esc(reviewer)} · ${esc(formatWhen(entry.timestamp))}</div>`;
   document.getElementById("review-history").innerHTML = historyHtml(it.id);
-  updateChip();
+  updateProgress();
 
   const messages = {
-    ACCEPT: `Approved — ${it.id} is ready to send`,
+    ACCEPT: `Approved. ${it.id} is ready to send`,
     EDIT: `Edit saved for ${it.id}`,
-    REJECT: `Rejected — ${it.id} will not be sent`,
+    REJECT: `Rejected. ${it.id} will not be sent`,
   };
   toast(messages[action]);
 }
@@ -658,50 +514,48 @@ function fixEntries(items) {
     const k = `${it.ask_whom}|${it.ask_what}`;
     if (seen.has(k)) return;
     seen.add(k);
-    out.push(`<div class="fix-entry">
-      <div class="who">${esc(it.ask_whom || "Owner")}<span class="for">for ${esc(it.id)}</span></div>
-      <div class="what">${esc(it.ask_what || "")}</div>
+    out.push(`<div class="fix">
+      <div class="fix-who">${esc(it.ask_whom || "Owner")} <span class="mono muted">for ${esc(it.id)}</span></div>
+      <div class="fix-what">${esc(it.ask_what || "")}</div>
     </div>`);
   });
   return out.length
     ? out.join("")
-    : `<div class="fix-entry"><div class="what">No single owner is named. Decide who owns this answer, then fix the source document so the question can be answered.</div></div>`;
+    : `<div class="fix"><div class="fix-what">No single owner is named. Decide who owns this answer, then fix the source document so the question can be answered.</div></div>`;
 }
 
 function gapsHtml() {
   const groups = gapGroups();
-  const blocked = new Set(ITEMS.filter((it) => it.level !== "ANSWER").map((it) => it.id)).size;
-  const cards = groups
+  const blocked = ITEMS.filter((it) => it.level !== "ANSWER").length;
+  const rows = groups
     .map(
-      (g) => `<article class="gap-card">
-        <div class="gap-count"><span class="n">${g.items.length}</span><span class="u">item${g.items.length === 1 ? "" : "s"} blocked</span></div>
+      (g) => `<article class="gap">
+        <div class="gap-count"><span class="gap-n">${g.items.length}</span><span class="mono muted">item${g.items.length === 1 ? "" : "s"} blocked</span></div>
         <div class="gap-main">
-          <h2>${esc(g.meta.label)} <code>${esc(g.key)}</code></h2>
-          <p class="gap-desc">${esc(g.meta.desc)}</p>
-          <div class="gap-items">
+          <h2 class="gap-title">${esc(g.meta.label)} <code>${esc(g.key)}</code></h2>
+          <p class="muted">${esc(g.meta.desc)}</p>
+          <ul class="gap-items">
             ${g.items
               .map(
-                (it) => `<a class="gap-item" href="#/item/${encodeURIComponent(it.id)}"><span class="gid">${esc(it.id)}</span><span>${esc(it.text)}</span></a>`
+                (it) => `<li><a href="#/item/${encodeURIComponent(it.id)}"><span class="mono">${esc(it.id)}</span><span>${esc(it.text)}</span>${verdict(it.level)}</a></li>`
               )
               .join("")}
-          </div>
+          </ul>
         </div>
         <div class="gap-fix">
-          <div class="fix-label">${icon("user")}Suggested fix</div>
+          <div class="field-label mono">Suggested fix</div>
           ${fixEntries(g.items)}
         </div>
       </article>`
     )
     .join("");
   return `
-  <div class="page-head">
-    <div>
-      <h1>Gaps</h1>
-      <p class="sub">${blocked} of ${ITEMS.length} items can't be sent as drafted. Each gap is sorted by how many items it blocks, so the top one unblocks the most answers. The fix tells you who to ask and what to ask.</p>
-    </div>
-    <span class="pill pill-soft pill-lg">${groups.length} gap${groups.length === 1 ? "" : "s"} · ${blocked} item${blocked === 1 ? "" : "s"} blocked</span>
-  </div>
-  <div class="gaps-list">${cards || `<div class="gaps-empty">No gaps: every item is supported by a verified quote.</div>`}</div>`;
+  <header class="page-head">
+    <h1 class="page-title">Gaps</h1>
+    <p class="page-meta mono">${groups.length} gaps · ${blocked} of ${ITEMS.length} items can't be sent as drafted</p>
+    <p class="page-lede">Sorted by how many answers each gap blocks, so fixing the top one unblocks the most. Each fix says who to ask and what to ask.</p>
+  </header>
+  <div class="gaps">${rows || `<div class="state">No gaps: every item is supported by a verified quote.</div>`}</div>`;
 }
 
 /* ---------- router ---------- */
@@ -715,11 +569,11 @@ function parseRoute() {
   return { view: "start" };
 }
 
-function updateChip() {
-  const el = document.getElementById("progress-chip");
-  if (!el) return;
+function updateProgress() {
   const n = reviewedIds().length;
-  el.innerHTML = `${icon("check-circle")}<span>${n} of ${ITEMS.length} reviewed</span>`;
+  const total = ITEMS.length;
+  document.getElementById("progress-text").textContent = `${n} / ${total} reviewed`;
+  document.getElementById("progress-fill").style.transform = `scaleX(${total ? n / total : 0})`;
 }
 
 function updateChrome(route) {
@@ -728,7 +582,7 @@ function updateChrome(route) {
     if (a.dataset.nav === active) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
-  updateChip();
+  updateProgress();
 }
 
 function render() {
@@ -748,29 +602,30 @@ function render() {
     root.innerHTML = startHtml();
     bindStart();
   }
-  root.classList.remove("view");
+  root.classList.remove("is-in");
   void root.offsetWidth;
-  root.classList.add("view");
+  root.classList.add("is-in");
   updateChrome(route);
   window.scrollTo(0, 0);
 }
 
 async function init() {
+  document.getElementById("export-csv").addEventListener("click", exportCsv);
   const root = document.getElementById("view");
-  root.innerHTML = `<div class="loading-state"><span class="pipe-spinner"></span><span>Loading the recorded run…</span></div>`;
   try {
-    const res = await fetch("data/demo.json");
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    DATA = await res.json();
+    DATA = await loadDemo();
     ITEMS = DATA.items;
-    BY_ID = Object.fromEntries(ITEMS.map((it) => [it.id, it]));
-    SECTIONS = new Map(DATA.sections.map((s) => [`${s.doc_id}|${s.section_id}`, s]));
+    BY_ID = DATA.byId;
+    SECTIONS = DATA.sectionMap;
   } catch (err) {
-    root.innerHTML = `<div class="error-state"><strong>Could not load the demo data</strong>${esc(err.message)}. Open this page through a web server (for example <span class="mono">python -m http.server</span>) and reload.</div>`;
+    root.innerHTML = `<div class="state"><strong>Could not load the demo data.</strong> ${esc(err.message)}. Open this page through a web server (for example <span class="mono">python -m http.server</span>) and reload.</div>`;
     return;
   }
   if (!location.hash) history.replaceState(null, "", "#/start");
   window.addEventListener("hashchange", render);
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && parseRoute().view === "item" && !e.target.closest("input, textarea")) location.hash = "#/results";
+  });
   render();
 }
 
