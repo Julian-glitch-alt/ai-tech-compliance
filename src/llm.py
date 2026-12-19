@@ -80,11 +80,14 @@ def _bump(usage=None, **deltas):
 
 
 def call_json(messages, *, model=None, reasoning_effort="high", max_tokens=8000,
-              temperature=0.0, cache=True, cache_dir="runs/cache"):
+              temperature=0.0, cache=True, cache_dir="runs/cache", cache_salt=""):
     model = _model(model)
-    key = hashlib.sha256(json.dumps({
+    key_parts = {
         "model": model, "messages": messages, "reasoning_effort": reasoning_effort,
-        "max_tokens": max_tokens, "temperature": temperature}, sort_keys=True).encode()).hexdigest()
+        "max_tokens": max_tokens, "temperature": temperature}
+    if cache_salt:
+        key_parts["cache_salt"] = cache_salt
+    key = hashlib.sha256(json.dumps(key_parts, sort_keys=True).encode()).hexdigest()
     cache_path = Path(cache_dir) / f"{key}.json"
     if cache and cache_path.exists():
         result = json.loads(cache_path.read_text(encoding="utf-8"))

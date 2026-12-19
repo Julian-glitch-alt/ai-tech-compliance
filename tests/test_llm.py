@@ -38,6 +38,24 @@ def test_cache_hit_skips_network(monkeypatch, tmp_path):
     assert first["usage"] == {"prompt_tokens": 10, "completion_tokens": 5, "cached_tokens": 0}
 
 
+def test_cache_salt_makes_independent_calls(monkeypatch, tmp_path):
+    calls = []
+
+    def fake_send(url, headers, body, timeout):
+        calls.append(body)
+        return 200, _reply('{"ok": true}')
+
+    monkeypatch.setattr(llm, "_send", fake_send)
+    msgs = [{"role": "user", "content": "hi"}]
+    a = llm.call_json(msgs, cache_dir=tmp_path)
+    b = llm.call_json(msgs, cache_dir=tmp_path, cache_salt="run1")
+    c = llm.call_json(msgs, cache_dir=tmp_path, cache_salt="run2")
+    d = llm.call_json(msgs, cache_dir=tmp_path, cache_salt="run1")
+    assert len(calls) == 3
+    assert a["cached"] is False and b["cached"] is False and c["cached"] is False
+    assert d["cached"] is True
+
+
 def test_retries_429_then_succeeds(monkeypatch, tmp_path):
     sleeps = []
     monkeypatch.setattr(llm.time, "sleep", lambda s: sleeps.append(s))
