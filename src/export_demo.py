@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 from src.corpus import load_corpus, load_questionnaire
+from src.present import present_item, present_section
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNS = ROOT / "runs"
@@ -142,18 +143,7 @@ def build() -> dict:
         key = answer_key.get(item.id, {})
         merged.append(
             {
-                "id": item.id,
-                "text": item.text,
-                "topic": item.topic,
-                "level": h["level"],
-                "draft_answer": h.get("draft_answer"),
-                "reason": h["reason"],
-                "citations": h["citations"],
-                "flags": h["flags"],
-                "gap_type": h["gap_type"],
-                "ask_whom": h.get("ask_whom"),
-                "ask_what": h.get("ask_what"),
-                "confidence": h["confidence"],
+                **present_item(item, h),
                 "expected_level": key.get("expected_level"),
                 "trap": key.get("trap"),
                 "holdout": bool(key.get("holdout", False)),
@@ -206,17 +196,7 @@ def build() -> dict:
         },
         "summary": {"harness": counts, "baseline": b_counts},
         "items": merged,
-        "sections": [
-            {
-                "doc_id": s.doc_id,
-                "section_id": s.section_id,
-                "title": s.title,
-                "text": s.text,
-                "doc_date": s.doc_date.isoformat() if s.doc_date else None,
-                "source_type": s.source_type,
-            }
-            for s in sections
-        ],
+        "sections": [present_section(s) for s in sections],
         "benchmark": parse_eval_report(eval_path),
     }
 

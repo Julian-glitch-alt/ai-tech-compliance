@@ -4,3 +4,6 @@ openpyxl
 pandas
 pytest
 python-dotenv
+fastapi
+uvicorn
+httpx

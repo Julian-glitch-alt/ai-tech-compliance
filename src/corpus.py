@@ -10,14 +10,22 @@ from src.schema import Item, Section
 _HEADING = re.compile(r"^## §(\S+) (.+)$")
 
 
-def _parse_doc(path: Path) -> list[Section]:
-    lines = path.read_text(encoding="utf-8").splitlines()
-    end = lines.index("---", 1)
+def _parse_doc_text(text: str) -> list[Section] | None:
+    """Parse a Markdown doc with front matter and `## §` headings; None if it lacks either."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None
+    try:
+        end = lines.index("---", 1)
+    except ValueError:
+        return None
     meta: dict[str, str] = {}
     for line in lines[1:end]:
         key, sep, value = line.partition(":")
         if sep and key.strip() and value.strip():
             meta[key.strip()] = value.strip()
+    if not all(k in meta for k in ("doc_id", "title", "date", "last_reviewed")):
+        return None
     raw: list[dict] = []
     for line in lines[end + 1 :]:
         match = _HEADING.match(line)
@@ -25,17 +33,39 @@ def _parse_doc(path: Path) -> list[Section]:
             raw.append({"id": f"§{match.group(1)}", "title": match.group(2).strip(), "lines": []})
         elif raw:
             raw[-1]["lines"].append(line)
-    return [
-        Section(
-            doc_id=meta["doc_id"],
-            section_id=s["id"],
-            title=f"{meta['title']} — {s['title']}",
-            text="\n".join(s["lines"]).strip(),
-            doc_date=date.fromisoformat(meta["date"]),
-            last_reviewed=date.fromisoformat(meta["last_reviewed"]),
-        )
-        for s in raw
-    ]
+    if not raw:
+        return None
+    try:
+        return [
+            Section(
+                doc_id=meta["doc_id"],
+                section_id=s["id"],
+                title=f"{meta['title']} — {s['title']}",
+                text="\n".join(s["lines"]).strip(),
+                doc_date=date.fromisoformat(meta["date"]),
+                last_reviewed=date.fromisoformat(meta["last_reviewed"]),
+            )
+            for s in raw
+        ]
+    except ValueError:
+        return None
+
+
+def _parse_doc(path: Path) -> list[Section]:
+    sections = _parse_doc_text(path.read_text(encoding="utf-8"))
+    if sections is None:
+        raise ValueError(f"{path}: expected front matter and '## §' headings")
+    return sections
+
+
+def parse_document(name: str, text: str) -> list[Section]:
+    """Parse user-supplied Markdown; plain text without structure becomes one section."""
+    parsed = _parse_doc_text(text)
+    if parsed is not None:
+        return parsed
+    stem = Path(name).stem.strip() or name.strip() or "DOC"
+    doc_id = re.sub(r"[^A-Z0-9]+", "-", stem.upper()).strip("-") or "DOC"
+    return [Section(doc_id=doc_id, section_id="§1", title=stem, text=text.strip())]
 
 
 def load_docs(docs_dir: str | Path) -> list[Section]:
