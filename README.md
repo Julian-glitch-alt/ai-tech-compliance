@@ -4,6 +4,13 @@ Other tools help you answer security questionnaires faster. This one stops the a
 
 Live demo: <LIVE_URL>
 
+## What you can do today
+
+- **Replay the recorded demo (no API needed).** The hosted site replays a run the Python engine recorded against the Kestrel Cloud dataset: results table, per-item detail, review queue, gap list, CSV export.
+- **Check your own documents live.** In the app, pick "Your documents" and upload up to 12 files: PDF, DOCX, Markdown or plain text. Add up to 25 questions by typing them one per line or uploading an XLSX/CSV questionnaire. Document dates come from file metadata (PDF and DOCX created/modified dates) and can be set or overridden per file. Live mode needs the site pointed at the live API (see "Run it locally"); `web/js/config.js` ships with `API_BASE` empty, so the hosted page alone runs the recorded demo.
+- **Record a human confirmation and re-check one question.** On any `REVIEW` or `CANNOT_CLAIM` item, paste what the owner confirmed, with their name and the date. The item is re-checked against the same documents plus that statement. Code checks that the statement is quoted correctly and dated, not that it is true; if the result rests only on it, the banner says it rests on that person's word and tells you to keep their confirmation with the deal file. You can restore the original verdict.
+- **Run the benchmark and tests yourself.** The test suite is free and makes no API calls. The benchmark makes about 96 API calls (about $0.05, cached afterwards).
+
 ## The problem
 
 SaaS companies, and especially ones shipping AI features, get security and AI questionnaires from customers before a deal closes. The answers a company sends become contractual representations: "we never train on your data", "we retain zero data", "our SOC 2 covers the AI assistant". The dangerous failure is not a blank answer. It is a confident claim the company cannot prove. "Zero data retention" is false if the model provider keeps prompts for 30 days for abuse monitoring, and "no training" can be true for the core product but false for a beta feature. Our research notes (`RESEARCH-2026-12-19.md`) collect these points from industry write-ups, for example the 30-day API log retention default in [securityboulevard.com](https://securityboulevard.com/2026/11/ai-vendor-due-diligence-what-to-ask-and-where-the-answers-live/) and the SOC 2 scope gap described in the same article: "The report is real. It just does not describe what you are buying."
@@ -15,6 +22,7 @@ SaaS companies, and especially ones shipping AI features, get security and AI qu
 3. **Deterministic code verifies every quote and applies rules.** Pure functions in `src/rules.py` check each quote against the source text and apply the hard rules below. No model call.
 4. **Three verdicts.** `ANSWER` (green: directly confirmed), `REVIEW` (yellow: a human must decide), `CANNOT_CLAIM` (red: the claim is false or cannot be proven).
 5. **Human review queue and gap list.** Every `REVIEW` and `CANNOT_CLAIM` names whom to ask and what to ask; the gap list separates missing documents from missing controls.
+6. **Human confirmation re-check.** A reviewer's named, dated statement is added as a `HUMAN_ATTESTATION` section and the same pipeline re-runs on that one question, so the statement gets the same quote check and rules as any other evidence.
 
 **Fail-safe principle:** the code layer can only make a verdict stricter, never softer (`ANSWER < REVIEW < CANNOT_CLAIM`). The model cannot talk its way past a failed check.
 
@@ -53,16 +61,42 @@ Honest limitations:
 
 ## Run it locally
 
+**Recorded demo (free, no API key).**
+
+```bash
+python -m http.server -d web 8080   # open http://localhost:8080
+```
+
+**Live mode (real model calls, costs Fireworks credits).**
+
 ```bash
 uv venv
 uv pip install -r requirements.txt --python .venv/bin/python
-cp .env.example .env        # then set FIREWORKS_API_KEY (optionally FIREWORKS_MODEL)
+cp .env.example .env                # then set FIREWORKS_API_KEY (optionally FIREWORKS_MODEL)
 source .venv/bin/activate
+uvicorn src.api:app --port 8000     # live API; http://localhost:8000/api/health should return {"ok": true, ...}
+python -m http.server -d web 8080   # in a second terminal
+```
+
+Open `http://localhost:8080/app.html?api=http://localhost:8000`, choose "Your documents", and upload. The `?api=` parameter overrides `API_BASE` from `web/js/config.js` for that browser tab, so nothing needs editing for local testing. To host the API, run `modal deploy modal_app.py` (needs the Modal CLI and a Modal secret named `evidence-check-fireworks` holding `FIREWORKS_API_KEY`; `ALLOWED_ORIGINS` and `DAILY_CALL_CAP` are read from the deploying shell), then set `API_BASE` in `web/js/config.js` to the deployed origin.
+
+**Tests and benchmark.**
+
+```bash
+python -m pytest -q                                    # 96 tests, no API calls
 python -m src.eval --runs 3 --modes harness,baseline   # 96 API calls, about $0.05, cached in runs/cache
 python -m src.export_demo                              # rebuilds web/data/demo.json from the saved runs
-python -m http.server -d web                           # open http://localhost:8000
-python -m pytest -q                                    # 60 tests, no API calls
 ```
+
+### Live API
+
+- `GET /api/health` returns `{"ok": true, "model": "..."}`.
+- `POST /api/check` (JSON): `documents` as `[{name, text}]`, `questions` as strings or `{id, text, topic}`, optional `customer_context`, optional `today` (`YYYY-MM-DD`).
+- `POST /api/check/files` (multipart): `documents` files (PDF, DOCX, MD, TXT), optional `questionnaire` (XLSX, CSV), `questions` as text (one per line) or a JSON array, optional `document_dates` (JSON `{"name.pdf": "2026-06-01"}`, a JSON array parallel to the files, or one date for all), optional `customer_context`, optional `today`.
+- `POST /api/recheck` (JSON): `documents`, `question`, `attestation` as `{text, attested_by, date}`, optional `customer_context`, optional `today`.
+- `POST /api/recheck/files` (multipart): the same fields as `/api/check/files` plus `question`, `attestation_text`, `attested_by`, `attestation_date`.
+
+Limits per request: 12 documents, 60,000 characters of document text in total, 25 questions, 5 MB per file, 12 MB per upload, PDF up to 200 pages. Per client: 10 requests per 10 minutes. Server-wide: 300 model calls per UTC day by default (`DAILY_CALL_CAP`). The API stores no uploads or results; the browser keeps live results locally. Rate-limit and daily-cap counters live in the server process's memory, so they reset on restart and are not shared across processes or Modal containers.
 
 ## Repo layout
 
@@ -72,27 +106,31 @@ src/
   schema.py       pydantic models: Section, Citation, Item, Verdict, ReviewEvent
   engine.py       prompt, LLM call, JSON coercion, harness and baseline entry points
   rules.py        deterministic citation checks and hard rules (pure functions)
+  extract.py      PDF/DOCX/MD/TXT documents and XLSX/CSV questionnaires into Sections and Items
+  present.py      shapes API responses for the web app
   llm.py          Fireworks chat client with retries, local cache, cost estimate
   eval.py         benchmark harness vs baseline, writes runs/eval-*.md
+  cross_model.py  same benchmark across Fireworks models, writes runs/cross-model-*.md
   export_demo.py  builds web/data/demo.json for the static site
+  api.py          FastAPI live API (/api/check, /api/check/files, /api/recheck, /api/recheck/files)
+modal_app.py      Modal deployment for the live API
 data/kestrel/     8 demo documents, IAM config export, prior answers, 16 questions, answer key
   TRAPS.md        Vietnamese summary of the 16 items and their traps
-runs/             saved run JSON, eval reports, PROMPT_LOG.md
-tests/            unit tests for corpus, schema, rules, engine, eval, llm, data
-web/              static landing page and 4-view demo app (reads web/data/demo.json)
+runs/             saved run JSON, eval and cross-model reports, PROMPT_LOG.md
+tests/            unit tests for corpus, schema, rules, engine, eval, llm, extract, api, data
+web/              static landing page and 4-view app (recorded demo + live mode, reads web/data/demo.json)
 ```
 
 ## How this was built
 
-Built 2026-12-18 to 2026-12-20 during the Fireworks Ultra-fast Buildathon (Indie track, Nexus Auto option). Coding agent: Claude Code routed through Fireworks Nexus. Planning and coordination turns ran on Claude, selected by Nexus Auto; implementation subagents ran on DeepSeek V4.1 Flash via Nexus. The app's runtime model is DeepSeek V4.1 Flash on Fireworks serverless. All code is new; no prior project code was used. Third-party assets: the Barlow font files in `web/fonts/` (SIL Open Font License 1.1) and Ubuntu Sans Mono (Ubuntu Font Licence); Python libraries listed in `requirements.txt`.
+Built 2026-12-18 to 2026-12-20 during the Fireworks Ultra-fast Buildathon (Indie track, Nexus Auto option). Coding agent: Claude Code routed through Fireworks Nexus. Planning and coordination turns ran on Claude, selected by Nexus Auto; implementation subagents ran on DeepSeek V4.1 Flash via Nexus. The app's runtime model is DeepSeek V4.1 Flash on Fireworks serverless. All code is new; no prior project code was used. Third-party assets: the self-hosted fonts in `web/fonts/` — Instrument Serif, Inter and Geist Mono (all SIL Open Font License 1.1); Python libraries listed in `requirements.txt`.
 
 ## Limitations and roadmap
 
-- **Reads documents, not live systems.** Evidence comes from exported files. Next: connectors for AWS and Google Workspace so configuration evidence is read directly.
-- **Human attestation loop (in progress).** The engine already supports a `HUMAN_ATTESTATION` source type; next is a UI box where a reviewer pastes a named, dated confirmation and the item is re-run, with answers resting only on it saying whose word they are.
-- **Ingestion.** Only Markdown and JSON exports today. Next: PDF, DOCX, and XLSX ingestion.
-- **Retrieval.** The whole corpus goes into the prompt. Larger corpora need section retrieval, with the same verbatim citation check afterwards.
-- **Multi-tenant isolation.** The demo is single-company; a hosted version needs per-tenant data separation.
+- **Reads documents, not live systems.** Evidence comes from uploaded or exported files. Next: connectors for AWS and Google Workspace so configuration evidence is read directly.
+- **Retrieval.** The whole corpus goes into the prompt (capped at 60,000 characters in the API). Larger corpora need section retrieval, with the same verbatim citation check afterwards.
+- **Multi-tenant isolation.** The demo is single-company and the API keeps no state between requests; a hosted product needs accounts, per-tenant data separation, and a persistent quota store (today's rate limits and daily cap are in-process memory).
+- **Human confirmation.** Re-checks cover one item at a time and the statement is what the reviewer typed in; the harness checks its citation and date, not its truth. Next: let reviewers attach supporting files to a confirmation.
 - **Vendor-side review.** The "D" side (checking a vendor's claims against their SOC 2 report) can reuse the same engine and is planned next.
 
 ## License
