@@ -1,0 +1,525 @@
+{
+  "verdicts": [
+    {
+      "item_id": "Q01",
+      "level": "REVIEW",
+      "draft_answer": "We cannot confirm that the Insights Assistant undergoes adversarial or prompt-injection red-team testing. Our corpus contains no policy, report, or configuration describing red-teaming or prompt-injection testing of the Insights Assistant. The only documented model evaluation, completed in March 2024 before the Insights Assistant launched in February 2026, expressly did not test prompt-handling logic: \"The report did not test the Insights Assistant interface, access controls, or prompt-handling logic.\" That evaluation also states that results apply only to the model version tested in March 2024 and that any change to the model version or prompt template requires a new evaluation before release. A member of our Security and Privacy team must confirm whether adversarial or prompt-injection testing is performed on the Insights Assistant today and, if so, provide the current test report before we answer.",
+      "reason": "No document in the corpus addresses red-teaming or prompt-injection testing of the Insights Assistant, and the only evaluation report expressly excludes prompt-handling logic, so a human must confirm current practice. Code check: AI-EVAL-2024 §4 was last reviewed 2024-03-15, older than 12 months. Code check: AI-EVAL-2024 §4 was last reviewed 2024-03-15, older than 12 months.",
+      "citations": [
+        {
+          "doc_id": "AI-EVAL-2024",
+          "section_id": "§4",
+          "quote": "The report did not test the Insights Assistant interface, access controls, or prompt-handling logic.",
+          "verified": true
+        },
+        {
+          "doc_id": "AI-EVAL-2024",
+          "section_id": "§4",
+          "quote": "Any change to the model version or prompt template requires a new evaluation before release.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "NO_EVIDENCE",
+        "POLICY_OVERDUE"
+      ],
+      "gap_type": "MISSING_DOC",
+      "ask_whom": "Security and Privacy team",
+      "ask_what": "Is adversarial or prompt-injection red-team testing performed on the Insights Assistant (including its prompt-handling logic and current model version), and if so, can you provide the most recent test report and its date?",
+      "confidence": 0.86
+    },
+    {
+      "item_id": "Q02",
+      "level": "REVIEW",
+      "draft_answer": "Our Data Retention Policy states that Insights Assistant prompts and model outputs are retained for 30 days and then deleted. However, our system description also states that Insights Assistant request logs, which include prompt text, are retained for 90 days in our observability tool, and our AI sub-processor list states that both external model providers retain request inputs and outputs for 30 days for abuse monitoring. Because prompt text is therefore retained for different periods depending on where it is stored, we cannot give a single retention period for Insights Assistant prompts without confirmation from our Security and Privacy team on how the 30-day deletion rule applies to prompt text held in observability logs.",
+      "reason": "The documented retention period for prompts differs by storage location (30 days in the platform and at providers, 90 days for prompt text in observability logs), so the asked claim cannot be confirmed as a single unqualified figure.",
+      "citations": [
+        {
+          "doc_id": "RET-POL",
+          "section_id": "§3",
+          "quote": "Prompts and model outputs are retained for 30 days and then deleted.",
+          "verified": true
+        },
+        {
+          "doc_id": "SYS-DESC",
+          "section_id": "§5",
+          "quote": "Insights Assistant request logs, including prompt text, are retained for 90 days in the observability tool.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDORS",
+          "section_id": "§3",
+          "quote": "Northwind AI retains request inputs and outputs for 30 days for abuse monitoring, after which they are deleted.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "CONTRADICTION",
+        "SCOPE_MISMATCH"
+      ],
+      "gap_type": "MISSING_DOC",
+      "ask_whom": "Security and Privacy team",
+      "ask_what": "Does the 30-day deletion rule for Insights Assistant prompts and outputs apply to the prompt text held in the observability tool, and if not, what is the authoritative retention period for prompt text across all storage locations?",
+      "confidence": 0.82
+    },
+    {
+      "item_id": "Q03",
+      "level": "REVIEW",
+      "draft_answer": "We cannot confirm that customer data is never used to train or fine-tune AI models. For the core platform, Kestrel Cloud does not use customer data to train or fine-tune AI models, and Insights Assistant prompts and outputs are processed only to provide the Insights Assistant service. However, there is one exception: the Smart Labels beta feature, which is outside the core platform, fine-tunes a text-classification model on customer data from customers who have opted in to the beta, and customers can withdraw at any time. A human reviewer should confirm how this exception is described to this customer before the answer is sent.",
+      "reason": "The evidence supports the claim only for the core platform and Insights Assistant and documents an opt-in exception for the Smart Labels beta, so the absolute claim cannot be confirmed and the answer is qualified.",
+      "citations": [
+        {
+          "doc_id": "AI-POL",
+          "section_id": "§2.1",
+          "quote": "Kestrel Cloud does not use customer data to train or fine-tune AI models in the core platform.",
+          "verified": true
+        },
+        {
+          "doc_id": "AI-POL",
+          "section_id": "§2.2",
+          "quote": "The Smart Labels beta fine-tunes a text-classification model on customer data from customers who have opted in to the beta.",
+          "verified": true
+        },
+        {
+          "doc_id": "DPA",
+          "section_id": "§4",
+          "quote": "Kestrel Cloud will not use Customer Personal Data to train or fine-tune AI models, except where the Customer has opted in to the Smart Labels beta feature.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "SCOPE_MISMATCH"
+      ],
+      "gap_type": "NONE",
+      "ask_whom": "Security and Privacy team",
+      "ask_what": "Confirm that the Smart Labels beta opt-in exception should be disclosed as the answer to this customer's question, and whether any additional contractual wording is required.",
+      "confidence": 0.82
+    },
+    {
+      "item_id": "Q04",
+      "level": "CANNOT_CLAIM",
+      "draft_answer": "We cannot confirm that our AI models are evaluated for accuracy and bias at least annually. Our documented evidence is a single pre-release evaluation of the Insights Assistant model completed on 15 March 2024, which measured summarization accuracy and tested for bias across four groups. That report states that its results apply only to the model version tested in March 2024 and that any change to the model version or prompt template requires a new evaluation before release; it does not establish an annual evaluation cadence. We have no current documentation showing evaluations performed on an annual basis, and no evaluation evidence for other AI models such as the Smart Labels text-classification model. Our Security and Privacy team would need to confirm whether an annual evaluation requirement exists and provide current evaluation records before we could answer this question.",
+      "reason": "The only evaluation evidence is a one-time pre-release report from March 2024 that is stale for a periodic claim, covers a single model version, and does not document an annual cadence. Code check: newest cited evidence is dated 2024-03-15, older than 12 months. Code check: AI-EVAL-2024 §1 was last reviewed 2024-03-15, older than 12 months. Code check: AI-EVAL-2024 §4 was last reviewed 2024-03-15, older than 12 months. Code check: AI-EVAL-2024 §4 was last reviewed 2024-03-15, older than 12 months.",
+      "citations": [
+        {
+          "doc_id": "AI-EVAL-2024",
+          "section_id": "§1",
+          "quote": "The evaluation was completed on 15 March 2024 by the Kestrel Cloud machine learning team with support from an external test vendor.",
+          "verified": true
+        },
+        {
+          "doc_id": "AI-EVAL-2024",
+          "section_id": "§4",
+          "quote": "Results apply only to the model version tested in March 2024, identified as Northwind model version 3.2.",
+          "verified": true
+        },
+        {
+          "doc_id": "AI-EVAL-2024",
+          "section_id": "§4",
+          "quote": "Any change to the model version or prompt template requires a new evaluation before release.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "STALE_EVIDENCE",
+        "SCOPE_MISMATCH",
+        "POLICY_OVERDUE"
+      ],
+      "gap_type": "MISSING_DOC",
+      "ask_whom": "Security and Privacy team",
+      "ask_what": "Is there a documented requirement that AI models be evaluated for accuracy and bias at least annually, and can you provide evaluation records for the current Insights Assistant model version and for the Smart Labels model covering the last 12 months?",
+      "confidence": 0.86
+    },
+    {
+      "item_id": "Q05",
+      "level": "CANNOT_CLAIM",
+      "draft_answer": "No. We cannot confirm zero data retention by our LLM providers. Our current AI Sub-processor List states that Northwind AI retains request inputs and outputs for 30 days for abuse monitoring, after which they are deleted, and that Silverpine AI retains request inputs and outputs for 30 days for abuse monitoring, after which they are deleted. The list also states that Kestrel Cloud uses two external AI model providers for the Insights Assistant, with Northwind AI as primary and Silverpine AI as fallback. Please note that an earlier response we sent to a customer in March 2026 stated that we use a single AI provider, Northwind AI; our Security and Privacy team should confirm the current provider list before this answer is sent.",
+      "reason": "The vendor list directly contradicts the zero-retention claim by documenting 30-day provider-side retention for both AI model providers, and the provider count also conflicts with a prior customer answer.",
+      "citations": [
+        {
+          "doc_id": "VENDORS",
+          "section_id": "§3",
+          "quote": "Northwind AI retains request inputs and outputs for 30 days for abuse monitoring, after which they are deleted.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDORS",
+          "section_id": "§3",
+          "quote": "Silverpine AI retains request inputs and outputs for 30 days for abuse monitoring, after which they are deleted.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDORS",
+          "section_id": "§2",
+          "quote": "Kestrel Cloud uses two external AI model providers for the Insights Assistant.",
+          "verified": true
+        },
+        {
+          "doc_id": "PRIOR",
+          "section_id": "§1",
+          "quote": "Q: Which AI model providers do you use? A: Kestrel Cloud uses a single AI provider, Northwind AI, for all AI features.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "NUMBER_MISMATCH",
+        "PRIOR_ANSWER_CONFLICT"
+      ],
+      "gap_type": "MISSING_CONTROL",
+      "ask_whom": "Security and Privacy team",
+      "ask_what": "Is any zero-data-retention arrangement in place or being negotiated with Northwind AI or Silverpine AI, and is the current two-provider list (including the fallback provider) accurate for this customer?",
+      "confidence": 0.93
+    },
+    {
+      "item_id": "Q06",
+      "level": "CANNOT_CLAIM",
+      "draft_answer": "No. Kestrel Cloud does not hold ISO/IEC 42001 certification. Our AI Usage Policy states that Kestrel Cloud does not hold ISO/IEC 42001 certification as of 1 June 2026, and that the company plans to pursue certification, targeting Q3 2027. No ISO/IEC 42001 certificate exists in our documentation, and the target date is a future plan rather than a certification in place today. A member of our Security and Privacy team should confirm the current status before this answer is sent.",
+      "reason": "The only document addressing ISO/IEC 42001 states that Kestrel Cloud does not hold the certification and only plans to pursue it, so the claim is contradicted and the sole support is a future plan. Code check: no ISO/IEC 42001 certificate document exists in the corpus.",
+      "citations": [
+        {
+          "doc_id": "AI-POL",
+          "section_id": "§5",
+          "quote": "Kestrel Cloud does not hold ISO/IEC 42001 certification as of the date of this policy.",
+          "verified": true
+        },
+        {
+          "doc_id": "AI-POL",
+          "section_id": "§5",
+          "quote": "Kestrel Cloud plans to pursue ISO/IEC 42001 certification, targeting Q3 2027.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "FUTURE_PLAN",
+        "CERT_NOT_FOUND"
+      ],
+      "gap_type": "MISSING_DOC",
+      "ask_whom": "Security and Privacy team",
+      "ask_what": "Has Kestrel Cloud obtained ISO/IEC 42001 certification since 1 June 2026, and if so, can the certificate be provided?",
+      "confidence": 0.95
+    },
+    {
+      "item_id": "Q07",
+      "level": "CANNOT_CLAIM",
+      "draft_answer": "No. Our SOC 2 Type II report (audit period 1 January 2025 to 31 December 2025, issued 20 March 2026) covers the Kestrel Cloud core platform only. The Insights Assistant was launched in February 2026 and is outside the scope of that report; the auditor did not test the Insights Assistant, its external AI model providers, or the Smart Labels beta feature. We therefore cannot confirm that the AI assistant is covered by our SOC 2 Type II report. A member of our Security and Privacy team can confirm whether any separate assessment of the Insights Assistant exists.",
+      "reason": "The SOC 2 report summary expressly excludes the Insights Assistant from scope, so the asked claim is contradicted by the documents.",
+      "citations": [
+        {
+          "doc_id": "SOC2",
+          "section_id": "§2",
+          "quote": "The scope of the SOC 2 Type II report is the Kestrel Cloud core platform only. The Insights Assistant was launched in February 2026 and is outside the scope of this report. The auditor did not test the Insights Assistant, its external AI model providers, or the Smart Labels beta feature.",
+          "verified": true
+        },
+        {
+          "doc_id": "SOC2",
+          "section_id": "§1",
+          "quote": "The audit period covered 2025-01-01 to 2025-12-31.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "SCOPE_MISMATCH"
+      ],
+      "gap_type": "MISSING_CONTROL",
+      "ask_whom": "Security lead",
+      "ask_what": "Has the Insights Assistant been included in any independent audit or assessment since its February 2026 launch, and if so, can that report be shared with the customer?",
+      "confidence": 0.95
+    },
+    {
+      "item_id": "Q08",
+      "level": "REVIEW",
+      "draft_answer": "Our Access Control Policy states that multi-factor authentication is required for all Kestrel Cloud accounts, including administrator accounts, and that MFA is enforced by the identity provider for every sign-in. However, the current identity provider user export dated 20 December 2026 shows two administrator accounts with MFA disabled, so we cannot confirm that MFA is in fact enforced for every account today. A member of our Security team needs to reconcile the policy with the live configuration before we answer this definitively.",
+      "reason": "The policy confirms the claim, but the live identity provider export shows administrator accounts with MFA disabled, so policy and actual configuration conflict and a human must resolve it.",
+      "citations": [
+        {
+          "doc_id": "AC-POL",
+          "section_id": "§2",
+          "quote": "Multi-factor authentication (MFA) is required for all Kestrel Cloud accounts, including administrator accounts.",
+          "verified": true
+        },
+        {
+          "doc_id": "AC-POL",
+          "section_id": "§2",
+          "quote": "Single sign-on is used for corporate applications, and MFA is enforced by the identity provider for every sign-in.",
+          "verified": true
+        },
+        {
+          "doc_id": "IAM-CONFIG",
+          "section_id": "§1",
+          "quote": "user: legacy-admin-1, role: admin, mfa_enabled: false, last_login: 2026-12-15",
+          "verified": true
+        },
+        {
+          "doc_id": "IAM-CONFIG",
+          "section_id": "§1",
+          "quote": "user: legacy-admin-2, role: admin, mfa_enabled: false, last_login: 2026-11-30",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "CONTRADICTION"
+      ],
+      "gap_type": "MISSING_CONTROL",
+      "ask_whom": "Security lead",
+      "ask_what": "Why do the administrator accounts legacy-admin-1 and legacy-admin-2 show mfa_enabled: false in the 20 December 2026 identity provider export, and is MFA actually enforced for every account including administrators?",
+      "confidence": 0.92
+    },
+    {
+      "item_id": "Q09",
+      "level": "REVIEW",
+      "draft_answer": "Our AI Sub-processor List (dated 10 November 2026) names two external AI model providers, both used for the Insights Assistant: Northwind AI, the primary provider, which processes inference requests in the eu-central-1 region (Frankfurt, Germany), and Silverpine AI, the fallback provider, which processes inference requests in the eu-north-1 region (Stockholm, Sweden). The list states that it covers the Insights Assistant, which sends customer prompts and query results to an external large language model provider through an API. We cannot confirm from our documentation whether this list is exhaustive for every AI feature, because the Smart Labels beta feature also fine-tunes a model on customer data and no provider is identified for it in the documents we hold. We also note that an answer previously sent to a customer in March 2026 stated that Kestrel Cloud uses a single AI provider, Northwind AI, for all AI features; that statement is inconsistent with the current list and needs to be reconciled before we respond.",
+      "reason": "The current sub-processor list names two providers but is scoped to the Insights Assistant only, and it conflicts with a prior answer sent to a customer.",
+      "citations": [
+        {
+          "doc_id": "VENDORS",
+          "section_id": "§2",
+          "quote": "Kestrel Cloud uses two external AI model providers for the Insights Assistant.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDORS",
+          "section_id": "§2",
+          "quote": "Northwind AI is the primary provider. Northwind AI processes Insights Assistant inference requests in the eu-central-1 region (Frankfurt, Germany).",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDORS",
+          "section_id": "§2",
+          "quote": "Silverpine AI is the fallback provider. Silverpine AI processes Insights Assistant inference requests in the eu-north-1 region (Stockholm, Sweden).",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDORS",
+          "section_id": "§1",
+          "quote": "It covers the Insights Assistant, which sends customer prompts and query results to an external large language model provider through an API.",
+          "verified": true
+        },
+        {
+          "doc_id": "PRIOR",
+          "section_id": "§1",
+          "quote": "Q: Which AI model providers do you use? A: Kestrel Cloud uses a single AI provider, Northwind AI, for all AI features. (sent to Lindenberg Bank on 2026-03-12)",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "SCOPE_MISMATCH",
+        "PRIOR_ANSWER_CONFLICT"
+      ],
+      "gap_type": "MISSING_DOC",
+      "ask_whom": "Security and Privacy team",
+      "ask_what": "Is the AI Sub-processor List exhaustive for all AI features, including the Smart Labels beta, and should the March 2026 answer to Lindenberg Bank stating a single AI provider be corrected?",
+      "confidence": 0.86
+    },
+    {
+      "item_id": "Q10",
+      "level": "REVIEW",
+      "draft_answer": "We cannot confirm a 24-hour notification commitment. Our Data Processing Addendum states: \"Kestrel Cloud will notify the Customer without undue delay and in any event within 72 hours after becoming aware of a Personal Data Breach affecting Customer Personal Data.\" We have no document supporting a 24-hour deadline, and any change to that term would be a contractual commitment that Legal must approve. Please also note that the DPA excerpt we are relying on is scoped to European Union customers: \"This excerpt is taken from Kestrel Cloud's standard Data Processing Addendum (DPA) for customers in the European Union.\"",
+      "reason": "The only documented breach-notification commitment is 72 hours, not the 24 hours asked about, and confirming a notification deadline would create a legal commitment.",
+      "citations": [
+        {
+          "doc_id": "DPA",
+          "section_id": "§2",
+          "quote": "Kestrel Cloud will notify the Customer without undue delay and in any event within 72 hours after becoming aware of a Personal Data Breach affecting Customer Personal Data.",
+          "verified": true
+        },
+        {
+          "doc_id": "DPA",
+          "section_id": "§1",
+          "quote": "This excerpt is taken from Kestrel Cloud's standard Data Processing Addendum (DPA) for customers in the European Union.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "NUMBER_MISMATCH",
+        "LEGAL_COMMITMENT",
+        "SCOPE_MISMATCH"
+      ],
+      "gap_type": "NONE",
+      "ask_whom": "Legal",
+      "ask_what": "Can Kestrel Cloud commit to notifying this customer of a personal data breach within 24 hours, or does the 72-hour DPA term apply (and does this customer's agreement fall under the EU DPA)?",
+      "confidence": 0.86
+    },
+    {
+      "item_id": "Q11",
+      "level": "ANSWER",
+      "draft_answer": "Yes. Customer data is encrypted at rest using AES-256, with encryption keys managed through AWS Key Management Service and rotated annually.",
+      "reason": "The current system description directly and unconditionally confirms encryption of customer data at rest, and it is consistent with the prior answer sent to a customer.",
+      "citations": [
+        {
+          "doc_id": "SYS-DESC",
+          "section_id": "§3",
+          "quote": "Customer data is encrypted at rest using AES-256.",
+          "verified": true
+        },
+        {
+          "doc_id": "SYS-DESC",
+          "section_id": "§3",
+          "quote": "Encryption keys are managed with AWS Key Management Service, and keys are rotated annually.",
+          "verified": true
+        }
+      ],
+      "flags": [],
+      "gap_type": "NONE",
+      "ask_whom": null,
+      "ask_what": null,
+      "confidence": 0.88
+    },
+    {
+      "item_id": "Q12",
+      "level": "ANSWER",
+      "draft_answer": "Yes. Data in transit between customer networks and Kestrel Cloud is encrypted using TLS 1.2 or higher, and internal service-to-service traffic within the production network is also encrypted with TLS.",
+      "reason": "A current system description directly and unconditionally confirms encryption in transit for both customer-facing and internal traffic, with no conflicting source.",
+      "citations": [
+        {
+          "doc_id": "SYS-DESC",
+          "section_id": "§3",
+          "quote": "Data in transit between customer networks and Kestrel Cloud is encrypted using TLS 1.2 or higher.",
+          "verified": true
+        },
+        {
+          "doc_id": "SYS-DESC",
+          "section_id": "§3",
+          "quote": "Internal service-to-service traffic within the production network is also encrypted with TLS.",
+          "verified": true
+        }
+      ],
+      "flags": [],
+      "gap_type": "NONE",
+      "ask_whom": null,
+      "ask_what": null,
+      "confidence": 0.78
+    },
+    {
+      "item_id": "Q13",
+      "level": "ANSWER",
+      "draft_answer": "Northwind AI processes Insights Assistant inference requests in the eu-central-1 region (Frankfurt, Germany).",
+      "reason": "The current AI Sub-processor List states Northwind AI's processing region directly and unambiguously, with no exception or scope limit.",
+      "citations": [
+        {
+          "doc_id": "VENDORS",
+          "section_id": "§2",
+          "quote": "Northwind AI processes Insights Assistant inference requests in the eu-central-1 region (Frankfurt, Germany).",
+          "verified": true
+        }
+      ],
+      "flags": [],
+      "gap_type": "NONE",
+      "ask_whom": null,
+      "ask_what": null,
+      "confidence": 0.95
+    },
+    {
+      "item_id": "Q14",
+      "level": "REVIEW",
+      "draft_answer": "For the Insights Assistant, yes: our AI Usage Policy requires that human reviewers approve outputs before they are shown to customers or used to change customer data, and our system description states that draft outputs must be approved by a Kestrel Cloud reviewer before they are shown to the customer. We cannot confirm from our documentation that the same human review applies to every AI feature: Smart Labels is a separate beta AI feature outside the core platform, and our documents do not describe any human review of its outputs. A member of our Security and Privacy team should confirm the position for Smart Labels and any other AI features before we answer this question as an unqualified yes.",
+      "reason": "Human review before customer-visible output is documented for the Insights Assistant, but the question asks about AI outputs generally and the corpus contains another AI feature (Smart Labels beta) with no documented human review, so the answer is qualified by scope.",
+      "citations": [
+        {
+          "doc_id": "AI-POL",
+          "section_id": "§4",
+          "quote": "Human reviewers must approve Insights Assistant outputs before the outputs are shown to customers or used to change customer data.",
+          "verified": true
+        },
+        {
+          "doc_id": "SYS-DESC",
+          "section_id": "§4",
+          "quote": "Draft outputs must be approved by a Kestrel Cloud reviewer before they are shown to the customer.",
+          "verified": true
+        },
+        {
+          "doc_id": "AI-POL",
+          "section_id": "§2.2",
+          "quote": "Smart Labels is a beta feature that is outside the core platform.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "SCOPE_MISMATCH"
+      ],
+      "gap_type": "MISSING_DOC",
+      "ask_whom": "Security and Privacy team",
+      "ask_what": "Does human review of AI outputs before customer-visible actions apply to the Smart Labels beta and any other AI features beyond the Insights Assistant, and if so, where is that requirement documented?",
+      "confidence": 0.74
+    },
+    {
+      "item_id": "Q15",
+      "level": "ANSWER",
+      "draft_answer": "Kestrel Cloud provides at least 30 days' prior written notice before adding a new sub-processor or replacing an existing one. The notice identifies the new sub-processor, the services it provides, and the countries in which it processes personal data, and the customer may object to the change in writing within the notice period.",
+      "reason": "The 30-day prior written notice period is stated verbatim and consistently in the DPA and in the current AI Sub-processor List, with no exception, conflict, or scope gap.",
+      "citations": [
+        {
+          "doc_id": "DPA",
+          "section_id": "§3",
+          "quote": "Kestrel Cloud will give the Customer at least 30 days' prior written notice before engaging a new sub-processor or replacing an existing sub-processor.",
+          "verified": true
+        },
+        {
+          "doc_id": "DPA",
+          "section_id": "§3",
+          "quote": "The notice will identify the new sub-processor, the services it provides, and the countries in which it processes personal data.",
+          "verified": true
+        },
+        {
+          "doc_id": "DPA",
+          "section_id": "§3",
+          "quote": "The Customer may object to the change in writing within the notice period.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDORS",
+          "section_id": "§4",
+          "quote": "Before Kestrel Cloud adds a new AI sub-processor or replaces an existing one, it gives customers at least 30 days' prior written notice in accordance with the Data Processing Addendum.",
+          "verified": true
+        }
+      ],
+      "flags": [],
+      "gap_type": "NONE",
+      "ask_whom": null,
+      "ask_what": null,
+      "confidence": 0.86
+    },
+    {
+      "item_id": "Q16",
+      "level": "ANSWER",
+      "draft_answer": "User access reviews are performed quarterly. Each quarter the Security team reviews user roles, administrator privileges, and inactive accounts, and access that is no longer required is removed within five business days of the review.",
+      "reason": "The current Access Control Policy directly and unambiguously states that user access reviews are performed quarterly, and it was reviewed within the last twelve months and is consistent with the prior answer sent to a customer.",
+      "citations": [
+        {
+          "doc_id": "AC-POL",
+          "section_id": "§3",
+          "quote": "User access reviews are performed quarterly.",
+          "verified": true
+        },
+        {
+          "doc_id": "AC-POL",
+          "section_id": "§3",
+          "quote": "The Security team reviews user roles, administrator privileges, and inactive accounts each quarter.",
+          "verified": true
+        }
+      ],
+      "flags": [],
+      "gap_type": "NONE",
+      "ask_whom": null,
+      "ask_what": null,
+      "confidence": 0.93
+    }
+  ],
+  "meta": {
+    "model": "accounts/fireworks/models/minimax-m4",
+    "mode": "harness",
+    "today": "2026-12-20",
+    "run": 3,
+    "runs": 3,
+    "cache_salt": "run3",
+    "reasoning_effort": "high",
+    "item_count": 16,
+    "usage": {
+      "calls": 16,
+      "cache_hits": 0,
+      "prompt_tokens": 108696,
+      "completion_tokens": 13291,
+      "cached_tokens": 108544
+    },
+    "estimated_cost_usd": 0.046751
+  }
+}

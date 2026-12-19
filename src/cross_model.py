@@ -121,7 +121,9 @@ def render_cross_model(summaries: list[dict], skipped: list[dict], key: dict, me
             lines.append("| " + " | ".join(cells) + " |")
     lines.append("")
     lines.append("Values are mean [min–max] over runs. \"Total\" pools dev and holdout (10 traps). "
-                 "Cost is for all modes and runs of that model at catalog prices.")
+                 "Cost is for all modes and runs of that model at catalog prices. "
+                 "\"Failed calls\" counts model calls whose output was unparseable or errored; those are "
+                 "scored as REVIEW (safe, but they are not real decisions).")
     lines.append("")
 
     lines.append("## Harness effect per model")
@@ -180,7 +182,7 @@ def make_readme_paragraph(summaries: list[dict], key: dict) -> str:
         short = s["model"].split("/")[-1]
         bd = b["splits"]["all"]["dangerous_errors"]["mean"]
         hd = h["splits"]["all"]["dangerous_errors"]["mean"]
-        parts.append(f"`{short}`: {bd:.0f} to {hd:.0f}")
+        parts.append(f"`{short}` {bd:.1f} to {hd:.1f}")
     listed = "; ".join(parts)
     return (
         "**Cross-model check.** To test that the effect comes from the harness and not from one model, "
@@ -232,7 +234,8 @@ def main(argv=None) -> None:
         "today": ev.TODAY.isoformat(),
         "readme_paragraph": make_readme_paragraph(summaries, key),
         "command": f".venv/bin/python -m src.cross_model --runs {args.runs} --modes {','.join(modes)} "
-                   f"--reasoning-effort {args.reasoning_effort} --max-total-cost {args.max_total_cost}",
+                   f"--reasoning-effort {args.reasoning_effort} --max-total-cost {args.max_total_cost} "
+                   f"--models {','.join(models)}",
     }
     report = render_cross_model(summaries, skipped, key, meta)
     out = Path(args.out_dir)

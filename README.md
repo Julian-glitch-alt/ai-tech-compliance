@@ -49,6 +49,8 @@ Honest limitations:
 - The harness over-blocks about one clean item. On dev it is Q14 (expected `ANSWER`, sent to `REVIEW` in 2 of 3 runs); on holdout it is Q15 (expected `ANSWER`, sent to `REVIEW` in all 3 runs). We kept the stricter prompt because dangerous errors are the headline metric.
 - The baseline prompt is deliberately minimal, so it is a floor, not a strong competitor.
 
+**Cross-model check.** To test that the effect comes from the harness and not from one model, the same benchmark (same prompt, same rules, same answer key, 3 runs per mode) was run on three Fireworks serverless models from different families. Mean dangerous errors per run (out of 10 traps, dev + holdout) went from model-alone to harness as follows (the harness over-blocked at most one of 4 dev clean items on average for each model): `deepseek-v4p1-flash-1214` 7.0 to 0.0; `glm-5p3-flash` 5.3 to 0.0; `minimax-m4` 4.7 to 0.0. This is directional evidence only: with 16 items and 10 traps, a difference of 1–2 items is noise, and holdout has only 2 traps. Full table and cost: `runs/cross-model-*.md`.
+
 ## Run it locally
 
 ```bash
