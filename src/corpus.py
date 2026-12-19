@@ -58,14 +58,19 @@ def _parse_doc(path: Path) -> list[Section]:
     return sections
 
 
+def doc_id_for(name: str) -> str:
+    """Derive an uppercase doc id from a document file name."""
+    stem = Path(name).stem.strip() or name.strip() or "DOC"
+    return re.sub(r"[^A-Z0-9]+", "-", stem.upper()).strip("-") or "DOC"
+
+
 def parse_document(name: str, text: str) -> list[Section]:
     """Parse user-supplied Markdown; plain text without structure becomes one section."""
     parsed = _parse_doc_text(text)
     if parsed is not None:
         return parsed
     stem = Path(name).stem.strip() or name.strip() or "DOC"
-    doc_id = re.sub(r"[^A-Z0-9]+", "-", stem.upper()).strip("-") or "DOC"
-    return [Section(doc_id=doc_id, section_id="§1", title=stem, text=text.strip())]
+    return [Section(doc_id=doc_id_for(name), section_id="§1", title=stem, text=text.strip())]
 
 
 def load_docs(docs_dir: str | Path) -> list[Section]:

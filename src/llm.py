@@ -134,7 +134,18 @@ def call_json(messages, *, model=None, reasoning_effort="high", max_tokens=8000,
     raise LLMError(f"gave up after {len(BACKOFF) + 1} attempts: {last}")
 
 
-def estimate_cost(usage, in_per_m=0.15, cached_in_per_m=0.003, out_per_m=0.60):
+# Per-million-token prices (input, cached input, output) from `nexus model list --json`.
+PRICES = {
+    "accounts/fireworks/models/deepseek-v4p1-flash-1214": (0.15, 0.003, 0.60),
+    "accounts/fireworks/models/glm-5p3-flash": (0.15, 0.03, 0.50),
+    "accounts/fireworks/models/minimax-m4": (0.80, 0.05, 3.10),
+    "accounts/fireworks/models/kimi-k3p1-pro": (2.00, 0.20, 10.00),
+}
+
+
+def estimate_cost(usage, in_per_m=0.15, cached_in_per_m=0.003, out_per_m=0.60, model=None):
+    if model in PRICES:
+        in_per_m, cached_in_per_m, out_per_m = PRICES[model]
     prompt = usage.get("prompt_tokens", 0) or 0
     cached = min(usage.get("cached_tokens", 0) or 0, prompt)
     out = usage.get("completion_tokens", 0) or 0

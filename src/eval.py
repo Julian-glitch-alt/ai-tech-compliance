@@ -220,7 +220,7 @@ def render_report(results: dict, key: dict) -> str:
     lines.append("|---|---|---|---|---|---|---|")
     for mode in modes:
         u = mode_data[mode]["usage"]
-        cost = llm.estimate_cost(u)
+        cost = llm.estimate_cost(u, model=meta['model'])
         lines.append(
             f"| {mode} | {u['calls']} | {u['cache_hits']} | {u['prompt_tokens']} | "
             f"{u['completion_tokens']} | {u['cached_tokens']} | ${cost:.4f} |"
@@ -228,7 +228,7 @@ def render_report(results: dict, key: dict) -> str:
     total = results["usage"]
     lines.append(
         f"| **total** | {total['calls']} | {total['cache_hits']} | {total['prompt_tokens']} | "
-        f"{total['completion_tokens']} | {total['cached_tokens']} | ${llm.estimate_cost(total):.4f} |"
+        f"{total['completion_tokens']} | {total['cached_tokens']} | ${llm.estimate_cost(total, model=meta['model']):.4f} |"
     )
     lines.append("")
 
@@ -313,13 +313,13 @@ def run_benchmark(runs: int = 3, modes: tuple[str, ...] | list[str] = ("harness"
                 "reasoning_effort": reasoning_effort,
                 "item_count": len(items),
                 "usage": usage,
-                "estimated_cost_usd": round(llm.estimate_cost(usage), 6),
+                "estimated_cost_usd": round(llm.estimate_cost(usage, model=llm._model(model)), 6),
             }
             path = engine.save_run(verdicts, meta, out_dir=out_dir)
             paths.append(str(path))
             verdicts_list.append(verdicts)
             rows_list.append(score_items(verdicts, key, idx))
-            if llm.estimate_cost(_usage_delta(llm.USAGE, total_start)) > max_cost:
+            if llm.estimate_cost(_usage_delta(llm.USAGE, total_start), model=llm._model(model)) > max_cost:
                 stopped = True
                 break
         mode_data[mode] = {
@@ -343,7 +343,7 @@ def run_benchmark(runs: int = 3, modes: tuple[str, ...] | list[str] = ("harness"
             "reasoning_effort": reasoning_effort,
         },
         "usage": total_usage,
-        "cost_usd": llm.estimate_cost(total_usage),
+        "cost_usd": llm.estimate_cost(total_usage, model=llm._model(model)),
         "stopped": stopped,
         "max_cost": max_cost,
     }

@@ -11,7 +11,7 @@ import modal
 
 image = (
     modal.Image.debian_slim(python_version="3.12")
-    .pip_install("fastapi", "uvicorn", "pydantic>=2", "python-dotenv")
+    .pip_install("fastapi", "uvicorn", "pydantic>=2", "python-dotenv", "pypdf", "python-docx", "python-multipart", "openpyxl")
     .add_local_python_source("src")
 )
 

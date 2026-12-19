@@ -3,24 +3,28 @@
 Run locally: .venv/bin/uvicorn src.api:app --reload
 """
 
+import json
 import os
 import threading
 import time
 from collections import deque
 from datetime import date, datetime, timezone
+from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
+from starlette.concurrency import run_in_threadpool
 
-from src import corpus, engine, llm
+from src import corpus, engine, extract, llm
 from src.present import present_item, present_section
-from src.schema import Item
+from src.schema import Item, Section
 
 MAX_DOCUMENTS = 12
 MAX_TOTAL_CHARS = 60_000
 MAX_QUESTIONS = 25
+MAX_UPLOAD_BYTES = 12 * 1024 * 1024
 RATE_LIMIT = 10
 RATE_WINDOW_SECONDS = 600
 DEFAULT_DAILY_CALL_CAP = 300
@@ -119,10 +123,9 @@ def _settle_calls(reserved: int, actual: int) -> None:
         _DAILY["calls"] = max(0, _DAILY["calls"] + actual - reserved)
 
 
-def _check_limits(documents: list[Document], question_count: int, extra_chars: int = 0) -> None:
-    if len(documents) > MAX_DOCUMENTS:
+def _check_sizes(doc_count: int, total_chars: int, question_count: int) -> None:
+    if doc_count > MAX_DOCUMENTS:
         raise HTTPException(status_code=413, detail=f"Too many documents: at most {MAX_DOCUMENTS} per request.")
-    total_chars = sum(len(d.text) for d in documents) + extra_chars
     if total_chars > MAX_TOTAL_CHARS:
         raise HTTPException(
             status_code=413,
@@ -132,10 +135,25 @@ def _check_limits(documents: list[Document], question_count: int, extra_chars: i
         raise HTTPException(status_code=413, detail=f"Too many questions: at most {MAX_QUESTIONS} per request.")
 
 
+def _check_limits(documents: list[Document], question_count: int, extra_chars: int = 0) -> None:
+    _check_sizes(len(documents), sum(len(d.text) for d in documents) + extra_chars, question_count)
+
+
 def _sections(documents: list[Document]):
     sections = []
+    seen: set[str] = set()
     for doc in documents:
-        sections.extend(corpus.parse_document(doc.name, doc.text))
+        doc_sections = corpus.parse_document(doc.name, doc.text)
+        if doc_sections:
+            base = doc_sections[0].doc_id
+            doc_id, n = base, 2
+            while doc_id in seen:
+                doc_id = f"{base}-{n}"
+                n += 1
+            seen.add(doc_id)
+            if doc_id != base:
+                doc_sections = [s.model_copy(update={"doc_id": doc_id}) for s in doc_sections]
+        sections.extend(doc_sections)
     return sections
 
 
@@ -176,6 +194,188 @@ def _origins() -> list[str]:
     return origins or ["*"]
 
 
+def _run_check(sections: list[Section], items: list[Item], today: date, customer_context: str | None) -> dict:
+    _reserve_calls(len(items))
+    before = _usage_snapshot()
+    try:
+        verdicts = engine.run_all(items, sections, today=today, customer_context=customer_context)
+    finally:
+        delta = _usage_delta(before, _usage_snapshot())
+        _settle_calls(len(items), delta["_model_calls"])
+    delta.pop("_model_calls")
+    return {
+        "items": [present_item(item, v.model_dump(mode="json")) for item, v in zip(items, verdicts)],
+        "sections": [present_section(s) for s in sections],
+        "usage": delta,
+    }
+
+
+def _run_recheck(
+    sections: list[Section], question: QuestionIn, attestation: Attestation,
+    today: date, customer_context: str | None,
+) -> dict:
+    _reserve_calls(1)
+    sections.append(
+        corpus.make_attestation(attestation.text, attestation.attested_by, attestation.date, 1)
+    )
+    [item] = _items([question])
+    before = _usage_snapshot()
+    try:
+        [verdict] = engine.run_all([item], sections, today=today, customer_context=customer_context)
+    finally:
+        delta = _usage_delta(before, _usage_snapshot())
+        _settle_calls(1, delta["_model_calls"])
+    return present_item(item, verdict.model_dump(mode="json"))
+
+
+async def _read_upload(file: UploadFile, total: list[int]) -> tuple[str, bytes]:
+    name = Path(file.filename or "").name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Every uploaded file needs a file name.")
+    data = await file.read(extract.MAX_FILE_BYTES + 1)
+    if len(data) > extract.MAX_FILE_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"{name}: file is larger than {extract.MAX_FILE_BYTES // (1024 * 1024)} MB.",
+        )
+    total[0] += len(data)
+    if total[0] > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Upload too large: at most {MAX_UPLOAD_BYTES // (1024 * 1024)} MB per request.",
+        )
+    return name, data
+
+
+async def _extract_documents(
+    files: list[UploadFile], overrides: list[dict | None] | None = None
+) -> list[Section]:
+    if len(files) > MAX_DOCUMENTS:
+        raise HTTPException(status_code=413, detail=f"Too many documents: at most {MAX_DOCUMENTS} per request.")
+    total = [0]
+    sections: list[Section] = []
+    seen: set[str] = set()
+    for index, file in enumerate(files):
+        name, data = await _read_upload(file, total)
+        try:
+            doc_sections = extract.document_from_bytes(name, data)
+        except extract.ExtractError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        override = overrides[index] if overrides else None
+        if override:
+            doc_sections = [s.model_copy(update=override) for s in doc_sections]
+        base = doc_sections[0].doc_id
+        doc_id, n = base, 2
+        while doc_id in seen:
+            doc_id = f"{base}-{n}"
+            n += 1
+        seen.add(doc_id)
+        if doc_id != base:
+            doc_sections = [s.model_copy(update={"doc_id": doc_id}) for s in doc_sections]
+        sections.extend(doc_sections)
+    return sections
+
+
+def _parse_iso_date(value, field: str) -> date:
+    if not isinstance(value, str) or not value.strip():
+        raise HTTPException(status_code=422, detail=f"{field} must be a date like 2026-06-01.")
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"{field} must be a date like 2026-06-01.") from exc
+
+
+def _parse_document_dates(raw: str | None, names: list[str]) -> list[dict | None]:
+    """Parse caller-supplied document dates that override file metadata.
+
+    Accepts JSON `{"name.pdf": "2026-06-01"}` or `{"name.pdf": {"date": ..., "last_reviewed": ...}}`,
+    a JSON array parallel to the uploaded files, or one plain `YYYY-MM-DD` for all documents.
+    """
+    count = len(names)
+    if not raw or not raw.strip():
+        return [None] * count
+    text = raw.strip()
+    try:
+        if text.startswith("["):
+            values = json.loads(text)
+            if not isinstance(values, list) or len(values) != count:
+                raise HTTPException(
+                    status_code=422,
+                    detail="document_dates JSON array must have one entry per uploaded document.",
+                )
+        elif text.startswith("{"):
+            mapping = json.loads(text)
+            if not isinstance(mapping, dict):
+                raise HTTPException(status_code=422, detail="document_dates must be a JSON object or array.")
+            by_name = {Path(str(k)).name.lower(): v for k, v in mapping.items()}
+            values = [by_name.get(name.lower()) for name in names]
+        else:
+            values = [text] * count
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=422, detail="document_dates must be valid JSON.") from exc
+
+    overrides: list[dict | None] = []
+    for value in values:
+        if value is None or value == "":
+            overrides.append(None)
+            continue
+        if isinstance(value, str):
+            value = {"date": value}
+        if not isinstance(value, dict):
+            raise HTTPException(status_code=422, detail="Each document date must be a date or an object.")
+        doc_date = value.get("date", value.get("doc_date"))
+        last_reviewed = value.get("last_reviewed")
+        parsed_doc = _parse_iso_date(doc_date, "document date") if doc_date is not None else None
+        parsed_reviewed = _parse_iso_date(last_reviewed, "last_reviewed") if last_reviewed is not None else None
+        if parsed_doc is None and parsed_reviewed is None:
+            raise HTTPException(status_code=422, detail="Each document date needs a date or last_reviewed.")
+        parsed_doc = parsed_doc or parsed_reviewed
+        overrides.append({"doc_date": parsed_doc, "last_reviewed": parsed_reviewed or parsed_doc})
+    return overrides
+
+
+def _parse_form_questions(raw: str | None) -> list[str | QuestionIn]:
+    if not raw or not raw.strip():
+        return []
+    text = raw.strip()
+    if text.startswith("["):
+        try:
+            values = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=422, detail="questions must be valid JSON or one question per line.") from exc
+        if not isinstance(values, list):
+            raise HTTPException(status_code=422, detail="questions must be a JSON array or one question per line.")
+        parsed: list[str | QuestionIn] = []
+        for value in values:
+            try:
+                parsed.append(value if isinstance(value, str) else QuestionIn.model_validate(value))
+            except ValidationError as exc:
+                raise HTTPException(status_code=422, detail="Each question needs non-empty text.") from exc
+        return parsed
+    return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+async def _extract_questions(questionnaire: UploadFile | None, raw_questions: str | None) -> list[Item]:
+    inline = _parse_form_questions(raw_questions)
+    items: list[Item] = []
+    if questionnaire is not None and (questionnaire.filename or "").strip():
+        name, data = await _read_upload(questionnaire, [0])
+        try:
+            items.extend(extract.questionnaire_from_bytes(name, data))
+        except extract.ExtractError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if inline:
+        offset = len(items)
+        for n, question in enumerate(inline, offset + 1):
+            if isinstance(question, str):
+                items.append(Item(id=f"Q{n:02d}", text=question, topic="general"))
+            else:
+                items.append(Item(id=question.id or f"Q{n:02d}", text=question.text, topic=question.topic or "general"))
+    if not items:
+        raise HTTPException(status_code=422, detail="Provide a questionnaire file (XLSX/CSV) or questions.")
+    return items
+
+
 def create_app() -> FastAPI:
     app = FastAPI(title="Evidence Check API")
     app.add_middleware(
@@ -184,6 +384,17 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def _limit_upload_size(request: Request, call_next):
+        if request.url.path.endswith("/files"):
+            length = request.headers.get("content-length", "")
+            if length.isdigit() and int(length) > MAX_UPLOAD_BYTES:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": f"Upload too large: at most {MAX_UPLOAD_BYTES // (1024 * 1024)} MB per request."},
+                )
+        return await call_next(request)
 
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception) -> JSONResponse:
@@ -198,47 +409,73 @@ def create_app() -> FastAPI:
     def check(req: CheckRequest, request: Request) -> dict:
         _check_rate(request)
         _check_limits(req.documents, len(req.questions))
-        _reserve_calls(len(req.questions))
         sections = _sections(req.documents)
         items = _items(req.questions)
-        before = _usage_snapshot()
-        try:
-            verdicts = engine.run_all(
-                items, sections, today=_today(req.today), customer_context=req.customer_context
-            )
-        finally:
-            delta = _usage_delta(before, _usage_snapshot())
-            _settle_calls(len(items), delta["_model_calls"])
-        delta.pop("_model_calls")
-        return {
-            "items": [present_item(item, v.model_dump(mode="json")) for item, v in zip(items, verdicts)],
-            "sections": [present_section(s) for s in sections],
-            "usage": delta,
-        }
+        return _run_check(sections, items, _today(req.today), req.customer_context)
+
+    @app.post("/api/check/files")
+    async def check_files(
+        request: Request,
+        documents: list[UploadFile] = File(...),
+        questionnaire: UploadFile | None = File(None),
+        questions: str | None = Form(None),
+        document_dates: str | None = Form(None),
+        customer_context: str | None = Form(None),
+        today: date | None = Form(None),
+    ) -> dict:
+        _check_rate(request)
+        overrides = _parse_document_dates(document_dates, [Path(f.filename or "").name for f in documents])
+        sections = await _extract_documents(documents, overrides)
+        items = await _extract_questions(questionnaire, questions)
+        _check_sizes(len(documents), sum(len(s.text) for s in sections), len(items))
+        return await run_in_threadpool(_run_check, sections, items, _today(today), customer_context)
 
     @app.post("/api/recheck")
     def recheck(req: RecheckRequest, request: Request) -> dict:
         _check_rate(request)
         _check_limits(req.documents, 1, extra_chars=len(req.attestation.text))
-        _reserve_calls(1)
         sections = _sections(req.documents)
-        sections.append(
-            corpus.make_attestation(
-                req.attestation.text, req.attestation.attested_by, req.attestation.date, 1
-            )
+        return _run_recheck(sections, req.question, req.attestation, _today(req.today), req.customer_context)
+
+    @app.post("/api/recheck/files")
+    async def recheck_files(
+        request: Request,
+        documents: list[UploadFile] = File(...),
+        question: str = Form(...),
+        attestation_text: str = Form(..., min_length=1),
+        attested_by: str = Form(..., min_length=1),
+        attestation_date: date = Form(...),
+        document_dates: str | None = Form(None),
+        customer_context: str | None = Form(None),
+        today: date | None = Form(None),
+    ) -> dict:
+        _check_rate(request)
+        question_in = _parse_recheck_question(question)
+        overrides = _parse_document_dates(document_dates, [Path(f.filename or "").name for f in documents])
+        sections = await _extract_documents(documents, overrides)
+        attestation = Attestation(text=attestation_text, attested_by=attested_by, date=attestation_date)
+        _check_sizes(
+            len(documents),
+            sum(len(s.text) for s in sections) + len(attestation.text),
+            1,
         )
-        [item] = _items([req.question])
-        before = _usage_snapshot()
-        try:
-            [verdict] = engine.run_all(
-                [item], sections, today=_today(req.today), customer_context=req.customer_context
-            )
-        finally:
-            delta = _usage_delta(before, _usage_snapshot())
-            _settle_calls(1, delta["_model_calls"])
-        return present_item(item, verdict.model_dump(mode="json"))
+        return await run_in_threadpool(
+            _run_recheck, sections, question_in, attestation, _today(today), customer_context
+        )
 
     return app
+
+
+def _parse_recheck_question(raw: str) -> QuestionIn:
+    text = raw.strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="question must not be empty.")
+    if text.startswith("{"):
+        try:
+            return QuestionIn.model_validate(json.loads(text))
+        except (json.JSONDecodeError, ValidationError) as exc:
+            raise HTTPException(status_code=422, detail="question JSON must contain non-empty text.") from exc
+    return QuestionIn(text=text)
 
 
 app = create_app()
