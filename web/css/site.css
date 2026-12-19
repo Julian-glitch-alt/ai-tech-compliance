@@ -1882,11 +1882,10 @@ textarea:focus, input[type="text"]:focus {
   color: #dfd0e4;
 }
 .source-text mark {
-  background: linear-gradient(180deg, rgba(255, 157, 122, 0.42), rgba(224, 69, 123, 0.46));
+  background: rgba(255, 140, 110, 0.26);
   color: #fff;
-  border-radius: 4px;
-  padding: 1px 3px;
-  box-shadow: 0 0 0 1px rgba(255, 157, 122, 0.6), 0 0 22px -4px rgba(224, 69, 123, 0.8);
+  border-radius: 2px;
+  padding: 1px 2px;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }

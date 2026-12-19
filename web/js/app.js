@@ -670,7 +670,7 @@ function fixEntries(items) {
 
 function gapsHtml() {
   const groups = gapGroups();
-  const blocked = ITEMS.filter((it) => it.level !== "ANSWER").length;
+  const blocked = new Set(ITEMS.filter((it) => it.level !== "ANSWER").map((it) => it.id)).size;
   const cards = groups
     .map(
       (g) => `<article class="gap-card">
@@ -699,7 +699,7 @@ function gapsHtml() {
       <h1>Gaps</h1>
       <p class="sub">${blocked} of ${ITEMS.length} items can't be sent as drafted. Each gap is sorted by how many items it blocks, so the top one unblocks the most answers. The fix tells you who to ask and what to ask.</p>
     </div>
-    <span class="pill pill-soft pill-lg">${groups.length} gap types · ${blocked} items</span>
+    <span class="pill pill-soft pill-lg">${groups.length} gap${groups.length === 1 ? "" : "s"} · ${blocked} item${blocked === 1 ? "" : "s"} blocked</span>
   </div>
   <div class="gaps-list">${cards || `<div class="gaps-empty">No gaps: every item is supported by a verified quote.</div>`}</div>`;
 }

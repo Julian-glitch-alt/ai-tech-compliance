@@ -110,9 +110,50 @@ export function pill(level, { large = false } = {}) {
 }
 
 /** Split a verdict reason into its prose and the repeated "Code check:" notes. */
+const REVIEW_CHECK = /^(.+?) (§\S+) was last reviewed (.+), older than 12 months\.$/;
+
+/** Collapse "DOC §1 was last reviewed ..." checks that differ only by section id. */
+function groupReviewChecks(checks) {
+  const groups = new Map();
+  const out = [];
+  checks.forEach((c) => {
+    const m = c.match(REVIEW_CHECK);
+    if (!m) {
+      out.push(c);
+      return;
+    }
+    const [, doc, sec, date] = m;
+    const key = `${doc}|${date}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = { doc, date, sections: [], slots: [] };
+      groups.set(key, g);
+    }
+    if (!g.sections.includes(sec)) {
+      g.slots.push(out.length);
+      g.sections.push(sec);
+      out.push(null);
+    }
+  });
+  groups.forEach((g) => {
+    let label;
+    const nums = g.sections.map((s) => (/^§\d+$/.test(s) ? Number(s.slice(1)) : NaN));
+    const consecutive = nums.length > 1 && nums.every((n, i) => i === 0 || n === nums[i - 1] + 1);
+    if (g.sections.length === 1) label = g.sections[0];
+    else if (consecutive) label = `${g.sections[0]}–${g.sections[g.sections.length - 1]}`;
+    else label = g.sections.join(", ");
+    const verb = g.sections.length === 1 ? "was" : "were";
+    const text = `${g.doc} ${label} ${verb} last reviewed ${g.date}, older than 12 months.`;
+    g.slots.forEach((slot, i) => {
+      out[slot] = i === 0 ? text : null;
+    });
+  });
+  return out.filter(Boolean);
+}
+
 export function splitReason(reason) {
   const parts = String(reason || "").split("Code check:").map((s) => s.trim()).filter(Boolean);
-  const checks = [...new Set(parts.slice(1))];
+  const checks = groupReviewChecks([...new Set(parts.slice(1))]);
   return { prose: parts[0] || "", checks };
 }
 
