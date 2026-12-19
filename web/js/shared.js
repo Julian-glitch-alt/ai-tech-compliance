@@ -6,19 +6,19 @@ export const VERDICTS = {
     label: "Supported",
     code: "ANSWER",
     cls: "ok",
-    meaning: "Proven by a verbatim quote from your documents. Send it as drafted.",
+    meaning: "Proven by a verbatim quote from your documents. Cleared to send.",
   },
   REVIEW: {
     label: "Needs review",
     code: "REVIEW",
     cls: "warn",
-    meaning: "A person decides before this is sent: the evidence conflicts, is qualified, or needs sign-off.",
+    meaning: "Held for a person. The evidence conflicts, is qualified, or restates a legal term.",
   },
   CANNOT_CLAIM: {
     label: "Can't claim",
     code: "CANNOT_CLAIM",
     cls: "stop",
-    meaning: "The documents don't support this, or show it isn't true. Don't send it as a claim.",
+    meaning: "The claim is blocked. Your documents don't support it, or show it isn't true.",
   },
 };
 
@@ -102,11 +102,11 @@ export function icon(name, cls = "") {
 }
 
 /** Verdict = dot + word. Color is never the only signal. */
-export function verdict(level, { meaning = false } = {}) {
+export function verdict(level, { meaning = false, meaningText = "" } = {}) {
   const v = VERDICTS[level];
   if (!v) return `<span class="verdict">${esc(level || "Unknown")}</span>`;
   return `<span class="verdict v-${v.cls}"><span class="dot" aria-hidden="true"></span><span class="v-word">${v.label}</span>${
-    meaning ? `<span class="v-meaning">${esc(v.meaning)}</span>` : ""
+    meaning ? `<span class="v-meaning">${esc(meaningText || v.meaning)}</span>` : ""
   }</span>`;
 }
 
@@ -275,8 +275,15 @@ export function sourceDocHtml(g, sectionMap) {
   const { html, missing } = highlight(s.text, g.quotes);
   const ok = missing.length === 0 && g.verified;
   const isConfig = s.source_type === "CONFIG";
-  const kind = isConfig ? "Live config" : s.doc_id === "PRIOR" ? "Prior answer" : "Document";
-  return `<div class="src${isConfig ? " is-config" : ""}">
+  const isAttest = s.source_type === "HUMAN_ATTESTATION";
+  const kind = isAttest
+    ? "Human attestation"
+    : isConfig
+      ? "Live config"
+      : s.doc_id === "PRIOR"
+        ? "Prior answer"
+        : "Document";
+  return `<div class="src${isConfig ? " is-config" : ""}${isAttest ? " is-attest" : ""}">
     <div class="src-top">
       <span class="src-ref">${esc(s.doc_id)} <span>${esc(s.section_id)}</span></span>
       <span class="badge ${ok ? "is-pass" : "is-fail"}"><span aria-hidden="true">${ok ? "✓" : "✗"}</span> ${ok ? "Verified by code" : "Quote not found"}</span>
@@ -284,6 +291,26 @@ export function sourceDocHtml(g, sectionMap) {
     <div class="src-title">${esc(s.title)}<span class="src-meta">${kind}${s.doc_date ? ` · ${esc(s.doc_date)}` : ""}</span></div>
     <div class="src-text">${html}</div>
     ${missing.length ? `<div class="src-missing">Not found word for word: “${esc(missing[0])}”</div>` : ""}
+  </div>`;
+}
+
+/** The drafted reply. It is never struck through: what gets blocked is the claim, not this honest text. */
+export function replyHtml(it, { askWhom, note } = {}) {
+  if (!it.draft_answer) return "";
+  const who = askWhom || it.ask_whom || "a reviewer";
+  const copy = {
+    ANSWER: ["Cleared to send", "is-pass", "Backed by quotes that code matched word for word."],
+    REVIEW: ["Waiting for sign-off", "is-warn", `Drafted from the cited evidence. It can go out once ${who} confirms it, or after you edit it.`],
+    CANNOT_CLAIM: [
+      "Honest reply, awaiting approval",
+      "is-muted",
+      "The claim is blocked, not this text. It answers from the evidence without claiming what your documents can't support.",
+    ],
+  }[it.level] || ["Awaiting review", "is-muted", ""];
+  return `<div class="reply">
+    <div class="reply-head"><span class="reply-title">Suggested reply</span><span class="tag ${copy[1]}">${copy[0]}</span></div>
+    <p class="reply-text">${esc(it.draft_answer)}</p>
+    ${note || copy[2] ? `<p class="reply-note">${esc(note || copy[2])}</p>` : ""}
   </div>`;
 }
 

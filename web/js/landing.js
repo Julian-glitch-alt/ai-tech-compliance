@@ -11,6 +11,7 @@ import {
   citationGroups,
   sourceDocHtml,
   askHtml,
+  replyHtml,
   shortModel,
 } from "./shared.js";
 
@@ -48,8 +49,7 @@ function renderHero(data) {
       <div class="iv-label">Code checks</div>
       ${checksHtml(checkRows(it, data.sectionMap))}
       ${flagsList(it)}
-      <div class="iv-label">AI draft <span class="iv-label-note">not cleared to send as written</span></div>
-      <p class="draft is-struck">${esc(it.draft_answer)}</p>
+      ${replyHtml(it)}
     </div>`;
   body.dataset.pos = pos;
   const frame = document.getElementById("hero-frame");
@@ -85,18 +85,34 @@ function renderReview(data) {
 function renderProof(data) {
   const dmg = data.benchmark.metrics.find((m) => m.key === "dangerous_errors").values;
   const routed = data.benchmark.metrics.find((m) => m.key === "traps_routed").values;
+  const devTraps = data.items.filter((i) => i.trap && !i.holdout).length;
+  const ofTraps = (pct) => Math.round((pct / 100) * devTraps);
   const cites = data.items.flatMap((it) => it.citations);
   const matched = cites.filter((c) => {
     const s = data.sectionMap.get(`${c.doc_id}|${c.section_id}`);
     return s && s.text.includes(c.quote);
   }).length;
   const cells = [
-    [`${dmg.harness_dev.mean.toFixed(0)} <span>vs</span> ${dmg.baseline_dev.mean.toFixed(0)}`, "Unprovable answers marked ready to send, vs the model alone"],
-    [`${routed.harness_dev.mean.toFixed(0)}%`, `Trap questions routed to a person. Model alone: ${routed.baseline_dev.mean}%`],
-    [`${matched}/${cites.length}`, "Cited quotes matched word for word in the source"],
+    {
+      num: `${dmg.harness_dev.mean.toFixed(0)} <span>vs</span> ${dmg.baseline_dev.mean.toFixed(0)}`,
+      label: "Unprovable answers marked ready to send",
+      sub: `Evidence Check vs the model alone, on ${devTraps} trap questions`,
+    },
+    {
+      num: `${ofTraps(routed.harness_dev.mean)} <span>of</span> ${devTraps}`,
+      label: "Trap questions sent to a person instead of answered",
+      sub: `The model alone sent ${ofTraps(routed.baseline_dev.mean)} of ${devTraps}`,
+    },
+    {
+      num: `${matched} <span>of</span> ${cites.length}`,
+      label: "Quotes the model cited were found word for word in the source",
+      sub: "Checked by code, not by the model",
+    },
   ];
   document.getElementById("proof").innerHTML = cells
-    .map(([n, l]) => `<div class="proof-cell"><div class="proof-num">${n}</div><div class="proof-label">${esc(l)}</div></div>`)
+    .map(
+      (c) => `<div class="proof-cell"><div class="proof-num">${c.num}</div><div class="proof-label">${esc(c.label)}</div><div class="proof-sub">${esc(c.sub)}</div></div>`
+    )
     .join("");
 
   const ds = data.dataset;
