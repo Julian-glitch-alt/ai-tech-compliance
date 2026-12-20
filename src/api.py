@@ -200,7 +200,9 @@ def _run_check(sections: list[Section], items: list[Item], today: date, customer
     _reserve_calls(len(items))
     before = _usage_snapshot()
     try:
-        verdicts = engine.run_all(items, sections, today=today, customer_context=customer_context)
+        # disk_cache=False: customer documents and results must never be written to disk.
+        verdicts = engine.run_all(items, sections, today=today, customer_context=customer_context,
+                                  disk_cache=False)
     finally:
         delta = _usage_delta(before, _usage_snapshot())
         _settle_calls(len(items), delta["_model_calls"])
@@ -223,7 +225,8 @@ def _run_recheck(
     [item] = _items([question])
     before = _usage_snapshot()
     try:
-        [verdict] = engine.run_all([item], sections, today=today, customer_context=customer_context)
+        [verdict] = engine.run_all([item], sections, today=today, customer_context=customer_context,
+                                   disk_cache=False)
     finally:
         delta = _usage_delta(before, _usage_snapshot())
         _settle_calls(1, delta["_model_calls"])

@@ -258,3 +258,24 @@ def test_recheck_no_evidence_stays_review(client, monkeypatch):
     assert item["level"] == "REVIEW"
     assert item["flags"] == ["NO_EVIDENCE"]
     assert item["citations"] == []
+
+
+def test_live_requests_never_use_the_disk_cache(client, monkeypatch):
+    # Customer documents and results must not be written to runs/cache.
+    seen = []
+
+    def fake_call_json(messages, **kwargs):
+        seen.append(kwargs.get("cache", True))
+        return {"data": _answer(), "usage": {"prompt_tokens": 10, "completion_tokens": 5, "cached_tokens": 0}}
+
+    monkeypatch.setattr(llm, "call_json", fake_call_json)
+    docs = [{"name": "sec-pol.md", "text": STRUCTURED_DOC}]
+    assert client.post("/api/check", json={"documents": docs, "questions": ["Encrypted at rest?"],
+                                           "today": "2026-12-20"}).status_code == 200
+    r = client.post("/api/recheck", json={
+        "documents": docs, "question": {"id": "Q1", "text": "Do you pen test quarterly?"},
+        "attestation": {"text": ATTEST_TEXT, "attested_by": "A. Owner", "date": "2026-12-01"},
+        "today": "2026-12-20",
+    })
+    assert r.status_code == 200
+    assert seen and seen == [False] * len(seen)

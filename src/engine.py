@@ -256,7 +256,8 @@ def _module_prompt(module: str, *, baseline: bool = False) -> str:
 
 def run_one(item: Item, sections: list[Section], *, today, customer_context=None,
             model=None, reasoning_effort="high", cache_salt="", module="kestrel",
-            retriever=None, retrieval_budget=retrieval.DEFAULT_BUDGET_CHARS) -> Verdict:
+            retriever=None, retrieval_budget=retrieval.DEFAULT_BUDGET_CHARS,
+            disk_cache=True) -> Verdict:
     """Run the harness on one item: retrieval, LLM call, coercion, then deterministic rules.
 
     ``retrieval_budget=None`` disables retrieval and sends the whole corpus.
@@ -267,7 +268,8 @@ def run_one(item: Item, sections: list[Section], *, today, customer_context=None
     prompt_sections, retrieved = _prompt_sections(item, sections, retriever, retrieval_budget)
     messages = _messages(_module_prompt(module), item, prompt_sections, today, customer_context, module, retrieved)
     try:
-        result = llm.call_json(messages, model=model, reasoning_effort=reasoning_effort, cache_salt=cache_salt)
+        result = llm.call_json(messages, model=model, reasoning_effort=reasoning_effort, cache_salt=cache_salt,
+                               cache=disk_cache)
     except llm.LLMError:
         return _failed(item.id)
     data = result.get("data") if isinstance(result, dict) else None
@@ -291,14 +293,16 @@ def run_all(items: list[Item], sections: list[Section], **kw) -> list[Verdict]:
 
 def run_one_baseline(item: Item, sections: list[Section], *, today, customer_context=None,
                      model=None, reasoning_effort="high", cache_salt="", module="kestrel",
-                     retriever=None, retrieval_budget=retrieval.DEFAULT_BUDGET_CHARS) -> Verdict:
+                     retriever=None, retrieval_budget=retrieval.DEFAULT_BUDGET_CHARS,
+                     disk_cache=True) -> Verdict:
     """Baseline: model alone, no rule guidance and no rules applied afterwards."""
     today = _as_date(today)
     prompt_sections, retrieved = _prompt_sections(item, sections, retriever, retrieval_budget)
     messages = _messages(_module_prompt(module, baseline=True), item, prompt_sections, today,
                          customer_context, module, retrieved)
     try:
-        result = llm.call_json(messages, model=model, reasoning_effort=reasoning_effort, cache_salt=cache_salt)
+        result = llm.call_json(messages, model=model, reasoning_effort=reasoning_effort, cache_salt=cache_salt,
+                               cache=disk_cache)
     except llm.LLMError:
         return _failed(item.id)
     data = result.get("data") if isinstance(result, dict) else None

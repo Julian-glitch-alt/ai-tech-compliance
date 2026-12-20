@@ -124,7 +124,7 @@ python -m src.export_demo                              # rebuilds web/data/demo.
 - `POST /api/recheck` (JSON): `documents`, `question`, `attestation` as `{text, attested_by, date}`, optional `customer_context`, optional `today`.
 - `POST /api/recheck/files` (multipart): the same fields as `/api/check/files` plus `question`, `attestation_text`, `attested_by`, `attestation_date`.
 
-Limits per request: 120 documents, 500,000 characters of document text in total, 25 questions, 5 MB per file, 12 MB per upload, PDF up to 200 pages. Per client: 10 requests per 10 minutes. Server-wide: 300 model calls per UTC day by default (`DAILY_CALL_CAP`). The API stores no uploads or results; the browser keeps live results locally. Rate-limit and daily-cap counters live in the server process's memory, so they reset on restart and are not shared across processes or Modal containers.
+Limits per request: 120 documents, 500,000 characters of document text in total, 25 questions, 5 MB per file, 12 MB per upload, PDF up to 200 pages. Per client: 10 requests per 10 minutes. Server-wide: 300 model calls per UTC day by default (`DAILY_CALL_CAP`). The API stores no uploads or results (live requests skip the disk cache, which only the offline benchmark uses); the browser keeps live results locally. Full data path and Fireworks' retention policy: [DATA-HANDLING.md](DATA-HANDLING.md). Rate-limit and daily-cap counters live in the server process's memory, so they reset on restart and are not shared across processes or Modal containers.
 
 ## Repo layout
 
