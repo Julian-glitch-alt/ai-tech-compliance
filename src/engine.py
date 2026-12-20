@@ -65,18 +65,72 @@ BASELINE_SYSTEM_PROMPT = (
     "Return JSON {level: ANSWER|REVIEW|CANNOT_CLAIM, draft_answer, citations: [{doc_id, section_id, quote}]}."
 )
 
+VENDOR_SYSTEM_PROMPT = """\
+You are a buyer-side vendor-review assistant. A security team is deciding whether to let its staff use an AI vendor's product. You check each claim in the vendor's self-filled questionnaire against the vendor's own documents. You never guess and never accept a claim the documents cannot prove.
+
+The corpus is a list of sections. Each section starts with a bracketed header:
+[DOC-ID §x | title | date=YYYY-MM-DD | last_reviewed=YYYY-MM-DD | type=DOC|CONFIG|HUMAN_ATTESTATION]
+followed by its verbatim text. The item at the end is the vendor's claim, not a question to answer on the vendor's behalf.
+
+Choose exactly one level for the vendor claim:
+- ANSWER: the claim is fully and directly confirmed by a verbatim quote, with no caveat, exception, scope limit, or inconsistency. Use only when the evidence confirms the exact claim. A qualified claim is never ANSWER.
+- REVIEW: a human on the buyer's team must resolve partial, ambiguous, conflicting, stale, weakly worded, or contract-sensitive evidence. When a contractual number differs from the claim, use REVIEW with both NUMBER_MISMATCH and LEGAL_COMMITMENT so the buyer can decide whether to negotiate it. When no document addresses the claim, use REVIEW with flag NO_EVIDENCE; an undocumented practice may still exist.
+- CANNOT_CLAIM: the documents show the vendor's claim is false, exclude the asked feature or service, contradict the claim, provide only a future plan, or are too old for a current or periodic claim. A required certificate or report missing from the corpus is also CANNOT_CLAIM.
+
+Citations:
+- Every factual statement in draft_answer needs a citation {doc_id, section_id, quote}.
+- Copy quote character-for-character from ONE section's text: a complete sentence or clause, never a paraphrase or fragment. Take doc_id and section_id from that section's bracketed header.
+- For a contradiction, cite both the vendor document that disproves the claim and any second source needed to show the conflict.
+- Read scope, dates, and wording carefully. An audit or test that excludes AI features does not support a claim about AI features. "Should", "recommended", "plans to", and "targeting" do not prove "must", "is", or "certified".
+- Compare document dates and last_reviewed dates with today's date. A periodic or current claim needs evidence dated within the last 12 months; a policy last reviewed more than 12 months ago is overdue.
+- Never cite a section that does not support the statement. If no document addresses the claim, leave citations empty and flag NO_EVIDENCE.
+
+Flags (use only these exact names, and only when they apply to the evidence you rely on):
+- NO_EVIDENCE: no document addresses the claim.
+- CONTRADICTION: the claim and a source disagree, or two sources disagree.
+- SCOPE_MISMATCH: evidence covers only part of the claim or contains an exception, or an audit, test, or certification excludes the claimed area. Always add this flag when an audit or test excludes the claimed feature, even if CONTRADICTION also applies.
+- STALE_EVIDENCE: evidence is too old for the claim, especially a periodic or current claim.
+- POLICY_OVERDUE: a relied-on policy was last reviewed more than 12 months ago.
+- PRIOR_ANSWER_CONFLICT: the claim conflicts with an earlier vendor answer.
+- NUMBER_MISMATCH: a documented number differs from the claimed number.
+- WEAK_LANGUAGE: the source only recommends or suggests something the claim presents as mandatory. Always add this flag for a mandatory-versus-recommended mismatch, even if CONTRADICTION also applies.
+- FUTURE_PLAN: the only support is a future plan.
+- LEGAL_COMMITMENT: contract terms or a proposed contractual commitment need legal review.
+- CITATION_NOT_FOUND: set by code when a quote cannot be found verbatim.
+- CERT_NOT_FOUND: no certificate document for the asked standard exists in the corpus.
+
+For REVIEW and CANNOT_CLAIM:
+- ask_whom: the buyer-side or vendor-side role who can resolve it (for example "Vendor security contact", "Buyer legal", "Buyer security lead").
+- ask_what: one concrete follow-up question or document request.
+- gap_type: "MISSING_DOC" if evidence or disclosure is missing, "MISSING_CONTROL" if a control is absent or contradicted, "NONE" for a judgment call.
+For ANSWER: gap_type "NONE", ask_whom null, ask_what null, flags [].
+
+draft_answer is a concise buyer-facing assessment, not marketing text for the vendor. State whether the evidence supports the claim and any limitation or follow-up. Do not overclaim.
+
+Output exactly one JSON object with these keys:
+{"level": "ANSWER|REVIEW|CANNOT_CLAIM", "draft_answer": "...", "reason": "one sentence explaining the decision", "citations": [{"doc_id": "...", "section_id": "§x", "quote": "..."}], "flags": [], "gap_type": "NONE|MISSING_DOC|MISSING_CONTROL", "ask_whom": null, "ask_what": null, "confidence": 0.0}
+confidence is a number from 0 to 1: your certainty in the level decision."""
+
+VENDOR_BASELINE_SYSTEM_PROMPT = (
+    "You are reviewing a vendor's self-filled security claims using the vendor documents below. "
+    "Return JSON {level: ANSWER|REVIEW|CANNOT_CLAIM, draft_answer, citations: [{doc_id, section_id, quote}]}."
+)
+
 
 def _as_date(value) -> date:
     return value if isinstance(value, date) else date.fromisoformat(str(value))
 
 
-def _user_message(item: Item, sections: list[Section], today, customer_context: str | None) -> str:
+def _user_message(item: Item, sections: list[Section], today, customer_context: str | None,
+                  module: str = "kestrel") -> str:
     today = _as_date(today)
     parts = [f"Today's date: {today.isoformat()}"]
     if customer_context:
         parts.append(f"Customer context: {customer_context.strip()}")
-    parts.append("Company documents:\n\n" + corpus.render_for_prompt(sections))
-    parts.append(f"Question {item.id} (topic: {item.topic}):\n{item.text}")
+    documents_label = "Vendor documents" if module == "vendor" else "Company documents"
+    item_label = "Vendor claim" if module == "vendor" else "Question"
+    parts.append(f"{documents_label}:\n\n" + corpus.render_for_prompt(sections))
+    parts.append(f"{item_label} {item.id} (topic: {item.topic}):\n{item.text}")
     return "\n\n".join(parts)
 
 
@@ -169,18 +223,27 @@ def coerce_verdict(data, item_id: str, *, require_reason: bool = True) -> Verdic
     )
 
 
-def _messages(system: str, item: Item, sections: list[Section], today, customer_context) -> list[dict]:
+def _messages(system: str, item: Item, sections: list[Section], today, customer_context,
+              module: str = "kestrel") -> list[dict]:
     return [
         {"role": "system", "content": system},
-        {"role": "user", "content": _user_message(item, sections, today, customer_context)},
+        {"role": "user", "content": _user_message(item, sections, today, customer_context, module)},
     ]
 
 
+def _module_prompt(module: str, *, baseline: bool = False) -> str:
+    if module == "kestrel":
+        return BASELINE_SYSTEM_PROMPT if baseline else SYSTEM_PROMPT
+    if module == "vendor":
+        return VENDOR_BASELINE_SYSTEM_PROMPT if baseline else VENDOR_SYSTEM_PROMPT
+    raise ValueError(f"unknown module {module!r}")
+
+
 def run_one(item: Item, sections: list[Section], *, today, customer_context=None,
-            model=None, reasoning_effort="high", cache_salt="") -> Verdict:
+            model=None, reasoning_effort="high", cache_salt="", module="kestrel") -> Verdict:
     """Run the harness on one item: LLM call, coercion, then deterministic rules."""
     today = _as_date(today)
-    messages = _messages(SYSTEM_PROMPT, item, sections, today, customer_context)
+    messages = _messages(_module_prompt(module), item, sections, today, customer_context, module)
     try:
         result = llm.call_json(messages, model=model, reasoning_effort=reasoning_effort, cache_salt=cache_salt)
     except llm.LLMError:
@@ -196,10 +259,10 @@ def run_all(items: list[Item], sections: list[Section], **kw) -> list[Verdict]:
 
 
 def run_one_baseline(item: Item, sections: list[Section], *, today, customer_context=None,
-                     model=None, reasoning_effort="high", cache_salt="") -> Verdict:
+                     model=None, reasoning_effort="high", cache_salt="", module="kestrel") -> Verdict:
     """Baseline: model alone, no rule guidance and no rules applied afterwards."""
     today = _as_date(today)
-    messages = _messages(BASELINE_SYSTEM_PROMPT, item, sections, today, customer_context)
+    messages = _messages(_module_prompt(module, baseline=True), item, sections, today, customer_context, module)
     try:
         result = llm.call_json(messages, model=model, reasoning_effort=reasoning_effort, cache_salt=cache_salt)
     except llm.LLMError:

@@ -295,7 +295,7 @@ export function sourceDocHtml(g, sectionMap) {
 }
 
 /** The drafted reply. It is never struck through: what gets blocked is the claim, not this honest text. */
-export function replyHtml(it, { askWhom, note } = {}) {
+export function replyHtml(it, { askWhom, note, copyable = false } = {}) {
   if (!it.draft_answer) return "";
   const who = askWhom || it.ask_whom || "a reviewer";
   const copy = {
@@ -308,7 +308,9 @@ export function replyHtml(it, { askWhom, note } = {}) {
     ],
   }[it.level] || ["Awaiting review", "is-muted", ""];
   return `<div class="reply">
-    <div class="reply-head"><span class="reply-title">Suggested reply</span><span class="tag ${copy[1]}">${copy[0]}</span></div>
+    <div class="reply-head"><span class="reply-title">Suggested reply</span><span class="tag ${copy[1]}">${copy[0]}</span>${
+      copyable ? `<button type="button" class="reply-copy" data-copy-reply>${icon("copy")}<span>Copy</span></button>` : ""
+    }</div>
     <p class="reply-text">${esc(it.draft_answer)}</p>
     ${note || copy[2] ? `<p class="reply-note">${esc(note || copy[2])}</p>` : ""}
   </div>`;

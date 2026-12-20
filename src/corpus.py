@@ -134,11 +134,14 @@ def make_attestation(text: str, attested_by: str, on: date, n: int) -> Section:
 
 def load_corpus(base: str | Path = "data/kestrel") -> list[Section]:
     base = Path(base)
-    return (
-        load_docs(base / "docs")
-        + load_config(base / "iam-config-export.json")
-        + load_prior_answers(base / "prior-answers.json")
-    )
+    sections = load_docs(base / "docs")
+    config_path = base / "iam-config-export.json"
+    prior_path = base / "prior-answers.json"
+    if config_path.exists():
+        sections += load_config(config_path)
+    if prior_path.exists():
+        sections += load_prior_answers(prior_path)
+    return sections
 
 
 def index(sections: list[Section]) -> dict[tuple[str, str], Section]:

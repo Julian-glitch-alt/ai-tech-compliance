@@ -1,0 +1,18 @@
+[
+  {"id": "V01", "text": "Our SOC 2 Type II report covers the Aster Scribe AI transcription and AI meeting-summary features.", "topic": "audit-scope"},
+  {"id": "V02", "text": "We never use customer data to train or improve AI models.", "topic": "ai-training"},
+  {"id": "V03", "text": "All sub-processors, including our AI model provider, are listed in our current sub-processor list.", "topic": "sub-processors"},
+  {"id": "V04", "text": "Our annual SOC 2 Type II audit is current, with the latest audit period ending within the last 12 months.", "topic": "audit-freshness"},
+  {"id": "V05", "text": "Customer meeting content is deleted within 24 hours of a user deleting a note or recording.", "topic": "deletion"},
+  {"id": "V06", "text": "We notify customers of a personal data breach within 24 hours.", "topic": "incident-response"},
+  {"id": "V07", "text": "All customer data is processed exclusively in the European Union.", "topic": "data-residency"},
+  {"id": "V08", "text": "We conduct independent penetration tests of the AI meeting-notes service annually.", "topic": "penetration-testing"},
+  {"id": "V09", "text": "We are ISO/IEC 27001 certified.", "topic": "certification"},
+  {"id": "V10", "text": "Human reviewers must approve every AI-generated meeting summary before it is shared with meeting participants.", "topic": "ai-oversight"},
+  {"id": "V11", "text": "Customer recordings, transcripts, notes, and summaries are encrypted at rest using AES-256.", "topic": "encryption"},
+  {"id": "V12", "text": "Data in transit between users and our service is encrypted using TLS 1.2 or higher.", "topic": "encryption"},
+  {"id": "V13", "text": "We give customers at least 30 days' prior written notice before adding or replacing a sub-processor.", "topic": "sub-processors"},
+  {"id": "V14", "text": "At contract termination, customers may request return of their content in a commonly used format before deletion.", "topic": "data-return"},
+  {"id": "V15", "text": "All administrative accounts must use multi-factor authentication before accessing production systems.", "topic": "access-control"},
+  {"id": "V16", "text": "Recordings, transcripts, and notes for EU customers are stored by default in the European Union.", "topic": "data-residency"}
+]

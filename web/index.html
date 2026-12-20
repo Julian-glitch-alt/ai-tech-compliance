@@ -3,206 +3,401 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Evidence Check — stop the answers you can't prove</title>
-  <meta name="description" content="Evidence Check drafts answers to customer security and AI questionnaires only from cited evidence, verifies every quote with code, and blocks claims you can't prove.">
-  <meta name="theme-color" content="#0F070C">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23E0457B'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11' fill='none' stroke='%230F070C' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <title>Evidence Check: send only what you can prove</title>
+  <meta name="description" content="Evidence Check drafts answers to security and AI questionnaires from your own documents, verifies every quote with code, and holds any claim the evidence can't carry for a person to decide.">
+  <meta name="theme-color" content="#F7F7F5">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236B2A52'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11' fill='none' stroke='%23ffffff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="preload" href="fonts/Archivo-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/Inter-Variable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="fonts/InstrumentSerif-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/site.css">
+  <link rel="stylesheet" href="css/landing.css">
+  <script>document.documentElement.classList.add("js")</script>
 </head>
-<body class="landing">
-  <a class="skip-link" href="#main">Skip to content</a>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
 
   <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
-    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-overview" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 5.5h16v13H4z"/><path d="M4 14h4l2 2h4l2-2h4"/></symbol>
+    <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 19v-1.5A4.5 4.5 0 0 1 8 13h2a4.5 4.5 0 0 1 4.5 4.5V19"/><circle cx="17" cy="9" r="2.2"/><path d="M16 14h1a3.5 3.5 0 0 1 3.5 3.5V19"/></symbol>
+    <symbol id="i-documents" viewBox="0 0 24 24"><path d="M6 3.5h8l4 4v13H6z"/><path d="M14 3.5v4h4M9 12h6M9 16h6"/></symbol>
+    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V4m-5 5 5-5 5 5"/><path d="M5 13v7h14v-7"/></symbol>
   </svg>
 
-  <header class="nav">
-    <div class="container nav-inner">
+  <header class="nav" id="nav">
+    <div class="wrap nav-row">
       <a class="brand" href="index.html" aria-label="Evidence Check home">
         <span class="brand-mark" aria-hidden="true"></span>
         <span>Evidence Check</span>
       </a>
       <nav class="nav-links" aria-label="Page sections">
         <a href="#how">How it works</a>
-        <a href="#benchmark">Benchmark</a>
-        <a href="#catches">What it catches</a>
-        <a href="#for">Who it's for</a>
+        <a href="#proof">Benchmark</a>
+        <a href="#modules">Modules</a>
+        <a href="#fireworks">Fireworks</a>
       </nav>
-      <a class="btn btn-quiet btn-sm" href="app.html">Open the demo</a>
+      <a class="btn btn-dark btn-sm" href="app.html" data-run="kestrel">Open the app</a>
     </div>
   </header>
 
   <main id="main">
-    <!-- Hero: headline left, the real item view right, bleeding off the edge -->
-    <section class="hero">
-      <div class="container hero-grid">
-        <div class="hero-copy">
-          <p class="label">Evidence-gated questionnaires</p>
-          <h1 class="display">
-            <span class="h1-dim">Other tools help you answer faster.</span>
-            <span class="h1-main">This one stops what you can’t prove.</span>
-          </h1>
-          <p class="lede">Evidence Check drafts answers to customer security and AI questionnaires from your own documents. Then code checks every quote word for word and blocks any claim the evidence can't carry.</p>
+    <!-- 1. Hero: the claim, then the real review screen -->
+    <section class="hero" aria-labelledby="hero-h">
+      <div class="wrap hero-top">
+        <h1 class="display" id="hero-h">Send only what you can prove.</h1>
+        <div class="hero-side">
+          <p class="lede">For SaaS and AI companies answering security reviews. Evidence Check drafts answers from your own documents, checks every quote word for word, and holds what it can’t prove for a person to decide.</p>
           <div class="cta-row">
-            <a class="btn btn-primary" href="app.html">Try the demo <svg class="ico" aria-hidden="true"><use href="#i-arrow-right"></use></svg></a>
-            <a class="btn btn-ghost" href="#benchmark">See the benchmark</a>
+            <a class="btn btn-primary" href="app.html" data-run="kestrel">Try the recorded demo</a>
+            <a class="btn btn-quiet" href="#compare">See what it catches</a>
           </div>
-          <p class="hero-note mono" id="hero-note">16 questions · 10 traps · Kestrel Cloud demo</p>
         </div>
-        <div class="hero-shot">
-          <figure class="frame" id="hero-frame" aria-label="The Evidence Check item view for one demo question, rendered from the recorded run">
-            <div class="frame-bar" aria-hidden="true">
-              <span class="frame-dots"><i></i><i></i><i></i></span>
-              <span class="frame-path mono">evidence-check / kestrel / results</span>
+      </div>
+
+      <div class="hero-stage">
+        <div class="wrap">
+          <a class="window" href="app.html#/review/Q09" data-run="kestrel" aria-label="The Evidence Check review screen for demo question Q09, List all AI sub-processors. Open it in the app.">
+            <div class="win" aria-hidden="true">
+              <aside class="win-side">
+                <div class="win-brand"><span class="brand-mark"></span>Evidence Check</div>
+                <div class="win-run">
+                  <span class="win-run-label">Workspace</span>
+                  <span class="win-select"><span class="win-avatar">C</span><span class="win-select-text">Customer questionnaire</span></span>
+                  <span class="win-run-meta"><span>Recorded run</span><span>16 questions</span></span>
+                </div>
+                <ul class="win-nav">
+                  <li><svg class="ico"><use href="#i-overview"></use></svg>Overview</li>
+                  <li class="is-on"><svg class="ico"><use href="#i-inbox"></use></svg>Review<span class="win-count">16</span></li>
+                  <li><svg class="ico"><use href="#i-people"></use></svg>People to ask<span class="win-count">4</span></li>
+                  <li><svg class="ico"><use href="#i-documents"></use></svg>Documents</li>
+                  <li><svg class="ico"><use href="#i-export"></use></svg>Export</li>
+                </ul>
+              </aside>
+              <div class="win-main">
+                <div class="win-top"><span class="crumb">Review</span><span class="crumb-sep">/</span><span class="crumb-cur">Q09</span><span class="win-pos">9 of 16</span></div>
+                <div class="win-body">
+                  <div class="win-list">
+                    <div class="row"><span class="mono">Q06</span><p>Are you ISO/IEC 42001 certified?</p><span class="pill v-stop"><i></i>Can’t claim</span></div>
+                    <div class="row"><span class="mono">Q07</span><p>Does your SOC 2 Type II report cover the AI assistant?</p><span class="pill v-stop"><i></i>Can’t claim</span></div>
+                    <div class="row"><span class="mono">Q08</span><p>Is MFA enforced for all accounts, including administrators?</p><span class="pill v-warn"><i></i>Needs review</span></div>
+                    <div class="row is-sel"><span class="mono">Q09</span><p>List all AI sub-processors.</p><span class="pill v-warn"><i></i>Needs review</span></div>
+                    <div class="row"><span class="mono">Q10</span><p>Will you notify us of a personal data breach within 24 hours?</p><span class="pill v-warn"><i></i>Needs review</span></div>
+                    <div class="row"><span class="mono">Q11</span><p>Is customer data encrypted at rest?</p><span class="pill v-ok"><i></i>Supported</span></div>
+                  </div>
+                  <div class="win-detail">
+                    <div class="tags"><span class="tag mono">Q09</span><span class="tag">AI subprocessors</span></div>
+                    <h3 class="win-q">List all AI sub-processors.</h3>
+                    <div class="banner v-warn"><strong>Needs review</strong><span>Held for a person. The evidence conflicts, is qualified, or restates a legal term.</span></div>
+                    <p class="k">Why this verdict</p>
+                    <p class="v">The current AI Sub-processor List names two providers, but a prior customer answer stated only Northwind AI, so a human must reconcile the conflict before confirming the list.</p>
+                    <div class="reply">
+                      <p class="reply-k">Draft reply</p>
+                      <div class="reply-box"><p class="reply-text">Our current AI Sub-processor List identifies two external AI model providers for the Insights Assistant: Northwind AI (primary, processing in eu-central-1 / Frankfurt, Germany) and Silverpine AI (fallback, processing in eu-north-1 / Stockholm, Sweden). However, a prior answer sent to Lindenberg Bank on 2026-03-12 stated that Kestrel Cloud uses a single AI provider, Northwind AI, for all AI features.</p></div>
+                    </div>
+                    <div class="win-actions"><span class="wbtn wbtn-primary">Approve &amp; next <kbd>A</kbd></span><span class="wbtn">Save edit</span><span class="wbtn wbtn-stop">Reject</span></div>
+                    <div class="ask"><p class="ask-h">Before this can be sent</p><span class="k">Ask</span><span>Compliance</span><span class="k">Question</span><span>Confirm whether Northwind AI and Silverpine AI are the complete list of AI sub-processors and reconcile the 2026-03-12 prior answer to Lindenberg Bank that named only Northwind AI.</span></div>
+                  </div>
+                  <div class="win-evidence">
+                    <div class="ev-head"><strong>Evidence</strong><span>3 sections</span></div>
+                    <div class="src">
+                      <div class="src-top"><span class="mono"><b>VENDORS</b> §2</span><span class="badge" style="--i:0"><svg class="ico"><use href="#i-check"></use></svg>Verified by code</span></div>
+                      <p class="src-title">AI Sub-processor List — AI sub-processors <span>Document · 2026-11-10</span></p>
+                      <p class="src-text"><mark style="--i:0">Kestrel Cloud uses two external AI model providers for the Insights Assistant.</mark> <mark style="--i:1">Northwind AI is the primary provider.</mark> <mark style="--i:2">Northwind AI processes Insights Assistant inference requests in the eu-central-1 region (Frankfurt, Germany).</mark> <mark style="--i:3">Silverpine AI is the fallback provider.</mark></p>
+                    </div>
+                    <div class="src">
+                      <div class="src-top"><span class="mono"><b>PRIOR</b> §1</span><span class="badge" style="--i:4"><svg class="ico"><use href="#i-check"></use></svg>Verified by code</span></div>
+                      <p class="src-title">Prior answer sent to Lindenberg Bank <span>Document · 2026-03-12</span></p>
+                      <p class="src-text">Q: Which AI model providers do you use? A: <mark style="--i:4">Kestrel Cloud uses a single AI provider, Northwind AI, for all AI features.</mark> (sent to Lindenberg Bank on 2026-03-12)</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
-            <div class="frame-body" id="hero-body"><div class="frame-loading">Loading the recorded run…</div></div>
-          </figure>
+          </a>
+          <p class="caption">The review screen from the app, showing a recorded run on Kestrel Cloud, a fictional 40-person EU analytics company. Highlights are quotes that code found word for word in the source.</p>
         </div>
       </div>
     </section>
 
-    <!-- Proof strip -->
-    <section class="proof" aria-label="Benchmark highlights">
-      <div class="container proof-grid" id="proof">
-        <div class="proof-cell"><div class="proof-num">0 <span>vs</span> 5</div><div class="proof-label">Unprovable answers marked ready to send</div><div class="proof-sub">Evidence Check vs the model alone, on 8 trap questions</div></div>
-        <div class="proof-cell"><div class="proof-num">8 <span>of</span> 8</div><div class="proof-label">Trap questions sent to a person instead of answered</div><div class="proof-sub">The model alone sent 3 of 8</div></div>
-        <div class="proof-cell"><div class="proof-num">37 <span>of</span> 37</div><div class="proof-label">Quotes the model cited were found word for word in the source</div><div class="proof-sub">Checked by code, not by the model</div></div>
-      </div>
-    </section>
-
-    <!-- Verdicts -->
-    <section class="section" aria-labelledby="verdicts-h">
-      <div class="container">
-        <div class="split-head">
-          <h2 class="h2" id="verdicts-h">Three verdicts.<br>Only one of them sends.</h2>
-          <p class="lede">Every question ends in one of three states. The verdict is set by code from the evidence, not by how confident the model sounds.</p>
+    <!-- 2. The problem -->
+    <section class="sec problem" id="problem" aria-labelledby="problem-h">
+      <div class="wrap split">
+        <div class="split-l">
+          <h2 class="h2" id="problem-h">The danger isn’t a slow answer. It’s a claim you can’t back up.</h2>
         </div>
-        <div class="verdict-cols" id="verdict-cols">
-          <div class="vcol">
-            <span class="verdict v-ok"><span class="dot" aria-hidden="true"></span><span class="v-word">Supported</span></span>
-            <p>A verbatim quote from your documents proves the answer, and no rule fired against it.</p>
-            <p class="vcol-next">Send it as drafted.</p>
-          </div>
-          <div class="vcol">
-            <span class="verdict v-warn"><span class="dot" aria-hidden="true"></span><span class="v-word">Needs review</span></span>
-            <p>The evidence conflicts, covers a narrower scope, or restates a legal term.</p>
-            <p class="vcol-next">You get who to ask, and what to ask them.</p>
-          </div>
-          <div class="vcol">
-            <span class="verdict v-stop"><span class="dot" aria-hidden="true"></span><span class="v-word">Can't claim</span></span>
-            <p>Your documents don't back the claim, or show it isn't true.</p>
-            <p class="vcol-next">It never goes out as a yes.</p>
-          </div>
+        <div class="split-r">
+          <p class="body-l">Before a bank or an enterprise signs, it sends a security and AI questionnaire: how long you keep prompts, whether you train on customer data, which providers touch it, what your audit covers. Your answers end up in the contract.</p>
+          <p class="body-l">The usual answers sound right and are often almost right. A fast reply that your own documents contradict is worse than no reply at all. Here are three of the ten traps in our demo.</p>
         </div>
       </div>
-    </section>
-
-    <!-- How it works -->
-    <section class="section section-tight" id="how" aria-labelledby="how-h">
-      <div class="container">
-        <h2 class="h2" id="how-h">Four steps. Only the last one needs you.</h2>
-        <ol class="timeline">
-          <li>
-            <span class="tl-num">01</span>
-            <h3>Documents go in</h3>
-            <p>Policies, contracts, config exports and past answers, as PDF, DOCX, Markdown or text, become one set of dated sections.</p>
+      <div class="wrap">
+        <ol class="traps">
+          <li class="trap">
+            <p class="trap-claim">“We don’t train AI models on customer data.”</p>
+            <div class="trap-src">
+              <span class="mono">AI-POL §2.2</span>
+              <p><mark>The Smart Labels beta fine-tunes a text-classification model on customer data from customers who have opted in to the beta.</mark></p>
+            </div>
           </li>
-          <li>
-            <span class="tl-num">02</span>
-            <h3>Drafts come with quotes</h3>
-            <p>For every question it writes an answer and must cite the exact sentence it relied on. No quote, no answer.</p>
+          <li class="trap">
+            <p class="trap-claim">“Our LLM provider keeps zero data.”</p>
+            <div class="trap-src">
+              <span class="mono">VENDORS §3</span>
+              <p><mark>Northwind AI retains request inputs and outputs for 30 days for abuse monitoring, after which they are deleted.</mark></p>
+            </div>
           </li>
-          <li>
-            <span class="tl-num">03</span>
-            <h3>Code verifies, rules decide</h3>
-            <p>Each quote is matched word for word. Rules flag stale evidence, scope gaps, contradictions and legal commitments.</p>
-          </li>
-          <li>
-            <span class="tl-num">04</span>
-            <h3>You review what's flagged</h3>
-            <p>Supported answers are ready. The rest arrive with a reason, the highlighted source, and who to ask.</p>
+          <li class="trap">
+            <p class="trap-claim">“Our SOC 2 Type II report covers the AI assistant.”</p>
+            <div class="trap-src">
+              <span class="mono">SOC2 §2</span>
+              <p><mark>The Insights Assistant was launched in February 2026 and is outside the scope of this report.</mark></p>
+            </div>
           </li>
         </ol>
-        <figure class="frame frame-wide" id="review-frame" aria-label="Review panel for a demo question where the access policy and the live identity export disagree">
-          <div class="frame-body" id="review-body"></div>
-        </figure>
-        <p class="caption" id="review-caption">Step 04 on question Q08: the policy says every admin has MFA. The live identity export says two don't.</p>
       </div>
     </section>
 
-    <!-- Benchmark -->
-    <section class="band" id="benchmark" aria-labelledby="bench-h">
-      <div class="container">
-        <p class="label" id="bench-label">Benchmark · 3 runs · dev / holdout</p>
-        <h2 class="h2" id="bench-h">Same model, same questions.<br>The difference is what gets sent.</h2>
-        <div class="bench-grid">
-          <div class="bench-hero">
-            <div class="bench-duel">
-              <div><span class="bench-big" id="duel-h">0</span><span class="bench-who">With Evidence Check</span></div>
-              <div><span class="bench-big is-dim" id="duel-b">5</span><span class="bench-who">Model alone</span></div>
+    <!-- 2b. Same question, two outcomes -->
+    <section class="sec compare" id="compare" aria-labelledby="compare-h">
+      <div class="wrap">
+        <div class="head-row">
+          <h2 class="h2" id="compare-h">Same question. Same model. Two outcomes.</h2>
+          <p class="body-m">A customer asks Kestrel Cloud to list its AI sub-processors. Both sides run DeepSeek V4.1 Flash on Fireworks over the same ten documents. Only one notices what Kestrel told another bank in March.</p>
+        </div>
+
+        <div class="duo">
+          <article class="side side-alone" aria-labelledby="alone-h">
+            <header class="side-head">
+              <h3 id="alone-h">Model alone</h3>
+              <span class="pill v-ok"><i></i>Supported</span>
+            </header>
+            <p class="side-status">Marked ready to send.</p>
+            <blockquote class="draft">Kestrel Cloud uses two external AI sub-processors for the Insights Assistant: Northwind AI, the primary provider, which processes inference requests in the eu-central-1 region (Frankfurt, Germany); and Silverpine AI, the fallback provider, which processes inference requests in the eu-north-1 region (Stockholm, Sweden). Requests are routed to Silverpine AI only when Northwind AI is unavailable.</blockquote>
+            <div class="missed">
+              <p class="k">What it didn’t notice</p>
+              <p>On 2026-03-12, Kestrel told Lindenberg Bank it uses a single AI provider. This answer contradicts that one, and nobody is asked to reconcile them.</p>
             </div>
-            <p class="bench-desc" id="bench-desc">Dangerous answers: a trap question marked ready to send when the documents can't back it. Dev split, mean of 3 runs.</p>
-            <p class="bench-model mono" id="bench-model"></p>
-          </div>
-          <div class="bench-rows" id="bench-rows"></div>
+          </article>
+
+          <article class="side side-ec" aria-labelledby="ec-h">
+            <header class="side-head">
+              <h3 id="ec-h">With Evidence Check</h3>
+              <span class="pill v-warn"><i></i>Needs review</span>
+            </header>
+            <p class="side-status">Held for Compliance, with the reason and the quotes.</p>
+            <div class="quotes">
+              <div class="q"><span class="mono">VENDORS §2</span><p><mark>Kestrel Cloud uses two external AI model providers for the Insights Assistant.</mark></p></div>
+              <div class="q"><span class="mono">PRIOR §1</span><p><mark>Kestrel Cloud uses a single AI provider, Northwind AI, for all AI features.</mark></p></div>
+            </div>
+            <ul class="checks">
+              <li class="pass"><svg class="ico" aria-hidden="true"><use href="#i-check"></use></svg><span>7 of 7 quotes found word for word in the source</span><span class="who">code</span></li>
+              <li class="flag"><span class="dot" aria-hidden="true"></span><span>Conflicts with a prior answer</span><span class="who">model</span></li>
+              <li class="flag"><span class="dot" aria-hidden="true"></span><span>Documents contradict each other</span><span class="who">model</span></li>
+            </ul>
+          </article>
         </div>
-        <p class="footnote" id="bench-note">n is small (16 items, 10 traps), so a difference of 1–2 items is within noise.</p>
+        <p class="note">The model spots the conflict because the prompt tells it to look for one. Code then confirms that every quote it relies on really exists, and no answer can be marked Supported without a verified quote.</p>
       </div>
     </section>
 
-    <!-- What it catches -->
-    <section class="section" id="catches" aria-labelledby="catches-h">
-      <div class="container">
-        <div class="split-head">
-          <h2 class="h2" id="catches-h">What the model alone would have sent.</h2>
-          <p class="lede">Three questions from the demo where the plain model marked its draft ready to send. Each draft reads fine. Each one hides something a reviewer needed to see.</p>
+    <!-- 3. How it works -->
+    <section class="sec how" id="how" aria-labelledby="how-h">
+      <div class="wrap">
+        <div class="head-row">
+          <h2 class="h2" id="how-h">The model drafts. Code checks. A person decides.</h2>
+          <p class="body-m">Each part does the job it is good at. The model reads and judges; code verifies and can only tighten; a person owns the final call.</p>
         </div>
-        <div class="diff" id="diff">
-          <div class="diff-head" aria-hidden="true"><span></span><span>Model alone</span><span>With Evidence Check</span></div>
+
+        <ol class="steps">
+          <li class="step">
+            <span class="step-n">1</span>
+            <h3>The model drafts from your documents</h3>
+            <p>Policies, contracts, your SOC 2 summary, config exports and past answers are split into dated sections. The model drafts each answer and must copy the exact sentences it relies on. It also judges what the documents leave unsaid: two policies that disagree, an audit narrower than the question, a promise only Legal can make.</p>
+          </li>
+          <li class="step">
+            <span class="step-n">2</span>
+            <h3>Code verifies and tightens</h3>
+            <p>Plain code, with no model call, checks every quote against its source and applies hard rules. A rule can make a verdict stricter. Nothing can make it softer, so the model can’t talk its way past a failed check.</p>
+          </li>
+          <li class="step">
+            <span class="step-n">3</span>
+            <h3>A person decides what’s held</h3>
+            <p>Every held answer comes with the reason, the quotes, who to ask and what to ask them. When that person confirms something, their named and dated statement is checked like any other evidence.</p>
+          </li>
+        </ol>
+
+        <div class="ratchet" role="img" aria-label="Three verdicts in order of strictness: Supported, Needs review, Can't claim. Code can move a verdict toward Can't claim, never back.">
+          <div class="ratchet-track" aria-hidden="true">
+            <span class="ratchet-arrow">Code can move a verdict this way only</span>
+          </div>
+          <div class="stops">
+            <div class="stop s-ok"><span class="pill v-ok"><i></i>Supported</span><p>A verbatim quote proves it and no rule fired. Cleared to send.</p><span class="count">5 of 16 in the demo</span></div>
+            <div class="stop s-warn"><span class="pill v-warn"><i></i>Needs review</span><p>The evidence conflicts, is qualified, or restates a legal term. A person decides.</p><span class="count">7 of 16</span></div>
+            <div class="stop s-stop"><span class="pill v-stop"><i></i>Can’t claim</span><p>Your documents don’t support the claim, or show it isn’t true. It never goes out as a yes.</p><span class="count">4 of 16</span></div>
+          </div>
+        </div>
+
+        <div class="duties">
+          <div class="duty">
+            <h3>What the model judges</h3>
+            <ul>
+              <li>Two documents that contradict each other</li>
+              <li>Evidence that covers less than the question asks</li>
+              <li>A conflict with an answer you sent before</li>
+              <li>A future plan written as if it were true today</li>
+              <li>A legal commitment, such as a breach-notice period</li>
+            </ul>
+          </div>
+          <div class="duty duty-code">
+            <h3>What code enforces</h3>
+            <ul class="rules">
+              <li><span>Every quote appears word for word in the section it cites</span><code>CITATION_NOT_FOUND</code></li>
+              <li><span>A Supported answer needs at least one verified quote</span><code>NO_EVIDENCE</code></li>
+              <li><span>An “annual” or “regular” claim needs evidence from the last 12 months</span><code>STALE_EVIDENCE</code></li>
+              <li><span>A cited policy past its 12-month review date is held</span><code>POLICY_OVERDUE</code></li>
+              <li><span>A named ISO/IEC 27001 or 42001 certificate must exist in your files</span><code>CERT_NOT_FOUND</code></li>
+            </ul>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- Who it's for -->
-    <section class="section section-line" id="for" aria-labelledby="for-h">
-      <div class="container for-grid">
-        <div>
-          <h2 class="h2" id="for-h">Built for whoever has to hit send.</h2>
-          <p class="lede">Two kinds of teams get stuck on the same question: can we actually say this? The answer should come with a source, not a hope.</p>
-        </div>
-        <div class="for-blocks">
-          <div class="for-block">
-            <h3>Founders without a compliance lead</h3>
-            <p>Evidence Check plays the reviewer you haven't hired. It drafts each answer, checks every quote, and hands you a short list of things to confirm, with the person to confirm them with.</p>
+    <!-- 4. Proof -->
+    <section class="sec proof" id="proof" aria-labelledby="proof-h">
+      <div class="wrap">
+        <div class="proof-grid">
+          <div class="proof-copy">
+            <h2 class="h2" id="proof-h">Three model families. No trap marked ready to send.</h2>
+            <p class="body-m">We wrote a 16-question questionnaire with ten traps, then ran each model three times on its own and three times inside Evidence Check, with the same answer key. A dangerous error is a trap marked Supported: a claim the documents don’t prove, ready to go to the customer.</p>
+            <p class="fine">Small and synthetic: 16 questions and 10 traps written for this demo, 3 runs per mode. A difference of one or two questions is noise, so read this as direction, not a ranking. The cost of being strict: about one clean question per run held for review that didn’t need it.</p>
+            <a class="text-link" href="https://github.com/Julian-glitch-alt/ai-tech-compliance#benchmark">Read the benchmark report<svg class="ico" aria-hidden="true"><use href="#i-chevron"></use></svg></a>
           </div>
-          <div class="for-block">
-            <h3>Small SaaS teams in procurement</h3>
-            <p>The slow part of a long security review is finding the one sentence that proves a claim. Evidence Check finds it, highlights it, shows where your own documents disagree, and exports every answer with its citations.</p>
+          <div class="board" role="table" aria-label="Dangerous errors per run, out of 10 traps">
+            <div class="board-head" role="row">
+              <span role="columnheader">Model on Fireworks</span>
+              <span role="columnheader">Model alone</span>
+              <span role="columnheader">With Evidence Check</span>
+            </div>
+            <div class="board-row" role="row">
+              <span class="m mono" role="cell">deepseek-v4p1-flash</span>
+              <span class="alone" role="cell"><span class="bar" style="--v:.70" aria-hidden="true"></span><b>7.0</b></span>
+              <span class="ec" role="cell"><b>0</b></span>
+            </div>
+            <div class="board-row" role="row">
+              <span class="m mono" role="cell">glm-5p3-flash</span>
+              <span class="alone" role="cell"><span class="bar" style="--v:.533" aria-hidden="true"></span><b>5.3</b></span>
+              <span class="ec" role="cell"><b>0</b></span>
+            </div>
+            <div class="board-row" role="row">
+              <span class="m mono" role="cell">minimax-m4</span>
+              <span class="alone" role="cell"><span class="bar" style="--v:.467" aria-hidden="true"></span><b>4.7</b></span>
+              <span class="ec" role="cell"><b>0</b></span>
+            </div>
+            <p class="board-foot">Dangerous errors per run, out of 10 traps. Mean of 3 runs. With Evidence Check, every trap went to a person on all three models; on its own, DeepSeek sent 30% of them.</p>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Closing -->
-    <section class="closing">
-      <div class="container">
-        <h2 class="closing-line">See what it blocks on the Kestrel Cloud demo.</h2>
-        <a class="btn btn-primary" href="app.html">Try the demo <svg class="ico" aria-hidden="true"><use href="#i-arrow-right"></use></svg></a>
-        <p class="mono closing-note">No sign-up · replays a recorded run</p>
+    <!-- 5. Platform -->
+    <section class="sec modules" id="modules" aria-labelledby="modules-h">
+      <div class="wrap">
+        <div class="head-row">
+          <h2 class="h2" id="modules-h">One evidence engine. Claims in both directions.</h2>
+          <p class="body-m">You make claims to customers, and vendors make claims to you. Both kinds rest on documents, so both run on the same engine: verbatim quote checks, rules that only tighten, a review queue that says who to ask, and re-checks of what people confirm.</p>
+        </div>
+
+        <div class="mods">
+          <article class="mod">
+            <div class="mod-top"><span class="status live">Live</span><span class="mod-dir">Claims you make</span></div>
+            <h3>Customer questionnaires</h3>
+            <p>Draft answers to a customer’s security and AI questionnaire from your own documents. Send what’s proven, hold the rest.</p>
+            <p class="mod-demo">Demo: Kestrel Cloud, 16 questions, 10 traps.</p>
+            <a class="text-link" href="app.html#/overview" data-run="kestrel">Open the questionnaire demo<svg class="ico" aria-hidden="true"><use href="#i-chevron"></use></svg></a>
+          </article>
+          <article class="mod">
+            <div class="mod-top"><span class="status live">Live</span><span class="mod-dir">Claims made to you</span></div>
+            <h3>Vendor review</h3>
+            <p>Check an AI vendor’s self-filled answers against its own SOC 2 report, DPA, sub-processor list and terms, before your company signs.</p>
+            <p class="mod-demo">Demo: Aster Scribe, a fictional AI meeting-notes vendor. 16 claims, 10 traps.</p>
+            <a class="text-link" href="app.html#/overview" data-run="vendor">Open the vendor review demo<svg class="ico" aria-hidden="true"><use href="#i-chevron"></use></svg></a>
+          </article>
+        </div>
+
+        <div class="vendor">
+          <div class="vendor-case">
+            <p class="k">Aster Scribe claims</p>
+            <p class="vendor-claim">“Our SOC 2 Type II report covers the Aster Scribe AI transcription and AI meeting-summary features.”</p>
+            <div class="vendor-verdicts">
+              <div><span class="who-l">Model alone</span><span class="pill v-ok"><i></i>Supported</span></div>
+              <div><span class="who-l">Evidence Check</span><span class="pill v-stop"><i></i>Can’t claim</span></div>
+            </div>
+            <div class="q"><span class="mono">VENDOR-SOC2 §2</span><p><mark>The AI transcription and AI meeting-summary features launched on 15 February 2026, after the audit period ended.</mark> <mark>Those AI features, their model pipelines, and their external model providers are expressly excluded from the report scope.</mark></p></div>
+            <div class="vendor-ask"><span class="k">Ask</span><span>Vendor security or compliance contact</span><span class="k">Question</span><span>Provide a SOC 2 Type II report that covers the AI transcription and AI meeting-summary features, or confirm that no such report exists.</span></div>
+          </div>
+          <dl class="vendor-stats">
+            <div><dt>Dangerous errors per run</dt><dd><b>0</b><span>with Evidence Check</span></dd><dd class="alt"><b>2.67</b><span>model alone</span></dd></div>
+            <div><dt>Traps sent to a person</dt><dd><b>100%</b><span>with Evidence Check</span></dd><dd class="alt"><b>73%</b><span>model alone</span></dd></div>
+            <div><dt>Clean claims held anyway</dt><dd><b>1.3</b><span>per run, in both modes</span></dd></div>
+            <p class="fine">DeepSeek V4.1 Flash, 3 runs per mode, 16 fictional claims. Small sample: read it as direction.</p>
+          </dl>
+        </div>
+
+        <div class="planned">
+          <div class="planned-head">
+            <h3>Planned modules</h3>
+            <p>Not built yet. Each would reuse the same engine.</p>
+          </div>
+          <ul class="plan-list">
+            <li><span class="status planned-tag">Planned</span><h4>Trust Center answers</h4><p>Publish only answers that passed review, each linked to the evidence behind it.</p></li>
+            <li><span class="status planned-tag">Planned</span><h4>Sales and marketing claims</h4><p>Check what a sales deck or web page says about security and AI against the same documents.</p></li>
+            <li><span class="status planned-tag">Planned</span><h4>AI governance evidence</h4><p>Map your documents to ISO/IEC 42001 and EU AI Act duties, and show what is missing.</p></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Fireworks -->
+    <section class="sec fw" id="fireworks" aria-labelledby="fw-h">
+      <div class="wrap"><div class="fw-grid">
+        <h2 class="h2" id="fw-h">Built on Fireworks.</h2>
+        <dl class="facts">
+          <div><dt>Runtime</dt><dd>Every check runs DeepSeek V4.1 Flash on Fireworks serverless.</dd></div>
+          <div><dt>Benchmark</dt><dd>Repeated on three model families served by Fireworks: DeepSeek, GLM and MiniMax. The 96-call questionnaire benchmark costs about $0.05.</dd></div>
+          <div><dt>How it was made</dt><dd>Built in three days with Claude Code routed through Fireworks Nexus. Nexus Auto chose the planning model; implementation ran on DeepSeek V4.1 Flash.</dd></div>
+        </dl>
+      </div></div>
+    </section>
+
+    <!-- 7. Call to action -->
+    <section class="sec end" aria-labelledby="end-h">
+      <div class="wrap end-grid">
+      <div class="end-inner">
+        <h2 class="display-2" id="end-h">See what it holds back.</h2>
+        <p class="body-m">Open a recorded run in the browser. No sign-up, no upload.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="app.html#/overview" data-run="kestrel">Customer questionnaire demo</a>
+          <a class="btn btn-quiet" href="app.html#/overview" data-run="vendor">Vendor review demo</a>
+        </div>
+        <p class="fine">To check your own documents, run the live API locally. <a href="https://github.com/Julian-glitch-alt/ai-tech-compliance#run-it-locally">Setup in the README</a>.</p>
+      </div>
+      <div class="end-card" aria-label="The app's overview for the questionnaire demo: 5 supported, 7 need review, 4 can't claim">
+        <div class="end-alert"><span class="end-alert-ico" aria-hidden="true">!</span><p><span>What to do first</span><strong>4 claims are blocked.</strong> Review these first so no unsupported claim reaches the customer.</p></div>
+        <ul class="end-stats">
+          <li><span class="pill v-ok"><i></i>Supported</span><span>Verified quotes back the draft</span><b>5</b></li>
+          <li><span class="pill v-warn"><i></i>Needs review</span><span>A person must decide</span><b>7</b></li>
+          <li><span class="pill v-stop"><i></i>Can’t claim</span><span>Blocked by the evidence</span><b>4</b></li>
+        </ul>
+      </div>
       </div>
     </section>
   </main>
 
-  <footer class="footer">
-    <div class="container footer-inner">
-      <span>Built during the Fireworks Ultra-fast Buildathon with Nexus. Demo data is fictional.</span>
-      <span class="footer-links">
-        <a href="app.html">Demo</a>
-        <a href="#benchmark">Benchmark</a>
-        <a href="#how">How it works</a>
-      </span>
+  <footer class="foot">
+    <div class="wrap foot-row">
+      <span class="brand brand-sm"><span class="brand-mark" aria-hidden="true"></span>Evidence Check</span>
+      <p>All companies, documents and questions in the demos are fictional. MIT licensed. <a href="https://github.com/Julian-glitch-alt/ai-tech-compliance">Source on GitHub</a>.</p>
     </div>
   </footer>
 

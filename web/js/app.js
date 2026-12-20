@@ -1,5 +1,5 @@
-// Evidence Check app: hash-routed views (start, results, item, gaps) over one active run.
-// A run is either the recorded Kestrel demo or a live run on the user's own documents.
+// Evidence Check app: a five-part workspace over one shared evidence run.
+// Runs can be recorded platform modules or a live check on the user's own documents.
 
 import {
   VERDICTS,
@@ -29,7 +29,8 @@ const LIVE_RUN_KEY = "evidence-check:live-run:v1";
 const ACTIVE_KEY = "evidence-check:active-run";
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-let DEMO = null; // recorded run, normalized
+let DEMO = null; // customer questionnaire module, normalized
+let VENDOR = null; // vendor review module, only when its data file loads
 let LIVE = null; // last live run, normalized (persisted without its files)
 let LIVE_FILES = null; // the File objects behind LIVE, while this tab keeps them
 let RUN = null; // active run
@@ -41,7 +42,7 @@ let rechecks = {};
 let running = false;
 let liveAbort = null;
 const picked = { docs: [], questionnaire: null };
-const state = { filter: "all", source: "demo" };
+const state = { filter: "all", reviewed: "all", source: "demo", selectedId: "" };
 const API = { base: "", status: "off", model: "" };
 
 /* ---------- storage ---------- */
@@ -64,7 +65,7 @@ function writeJson(key, value) {
   }
 }
 
-const reviewsKey = (run) => (run.kind === "demo" ? DEMO_REVIEWS_KEY : `evidence-check:reviews:${run.id}`);
+const reviewsKey = (run) => (run.kind === "demo" && run.id === "kestrel" ? DEMO_REVIEWS_KEY : `evidence-check:reviews:${run.id}`);
 const rechecksKey = (run) => `evidence-check:rechecks:${run.id}`;
 
 function getReviewerName() {
@@ -106,10 +107,13 @@ function summarize(items) {
   return s;
 }
 
-function normalizeDemo(data) {
+function normalizeDemo(data, module = "questionnaire") {
+  const vendor = module === "vendor";
   return {
-    id: "kestrel",
+    id: vendor ? "vendor" : "kestrel",
     kind: "demo",
+    module,
+    moduleName: vendor ? "Vendor review" : "Customer questionnaire",
     name: data.dataset.name,
     items: data.items,
     sections: data.sections,
@@ -120,6 +124,20 @@ function normalizeDemo(data) {
   };
 }
 
+async function loadVendorModule() {
+  const params = new URLSearchParams(location.search);
+  const testUrl = params.get("vendor");
+  try {
+    const res = await fetch(testUrl || "data/vendor.json");
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!Array.isArray(data.items) || !Array.isArray(data.sections) || !data.dataset || !data.run) return null;
+    return normalizeDemo(data, "vendor");
+  } catch {
+    return null;
+  }
+}
+
 function activate(run) {
   RUN = run;
   reviews = readJson(reviewsKey(run), {});
@@ -128,6 +146,8 @@ function activate(run) {
   BY_ID = Object.fromEntries(ITEMS.map((it) => [it.id, it]));
   SECTIONS = new Map(run.sections.map((s) => [`${s.doc_id}|${s.section_id}`, s]));
   state.filter = "all";
+  state.reviewed = "all";
+  state.selectedId = ITEMS[0]?.id || "";
   try {
     localStorage.setItem(ACTIVE_KEY, run.id);
   } catch {
@@ -211,6 +231,22 @@ function toast(message, ok = true) {
   }, 3600);
 }
 
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.cssText = "position:fixed;left:-9999px;top:0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  }
+}
+
 /* ---------- start view ---------- */
 
 const STAGES = [
@@ -225,85 +261,93 @@ function startHtml() {
   const d = DEMO.raw.dataset;
   const live = state.source === "live";
   return `
-  <div class="start">
+  <div class="page page-narrow">
     <header class="page-head">
-      <h1 class="page-title">Run an evidence check</h1>
-      <p class="page-meta mono">${live ? "Live run on your documents" : `Recorded run · ${esc(shortModel(DEMO.model))} · ${esc(DEMO.today)}`}</p>
+      <h1 class="page-title">Run a check</h1>
+      <p class="page-sub">${live ? "Live run on your documents" : `Recorded run · ${esc(shortModel(DEMO.model))} · ${esc(DEMO.today)}`}</p>
     </header>
-    <section class="panel" aria-label="Check setup">
-      <fieldset class="field">
-        <legend class="field-label mono">01 What to check</legend>
-        <label class="option">
-          <input type="radio" name="source" value="demo"${live ? "" : " checked"}>
-          <span class="option-body">
-            <span class="option-name">${esc(ds.name)}</span>
-            <span class="option-desc">${esc(ds.description)}</span>
-            <span class="option-meta mono">Recorded run · ${d.item_count} questions · ${d.doc_count} sources · no API needed</span>
-          </span>
-        </label>
-        <label class="option">
-          <input type="radio" name="source" value="live"${live ? " checked" : ""}>
-          <span class="option-body">
-            <span class="option-name">Your documents</span>
-            <span class="option-desc">Upload your policies and a questionnaire. The model drafts from them and code checks every quote, live.</span>
-            <span class="option-meta api-status" data-api-status></span>
-          </span>
-        </label>
-      </fieldset>
-
-      <div class="live-only"${live ? "" : " hidden"}>
-        <div class="field">
-          <div class="field-label mono">02 Documents</div>
-          <label class="drop" id="doc-drop">
-            <input type="file" id="doc-input" multiple accept=".pdf,.docx,.md,.markdown,.txt" class="sr-only">
-            <span class="drop-main">Drop PDF, DOCX, Markdown or text files, or <span class="link">choose files</span></span>
-            <span class="drop-sub mono">Up to 12 documents · 5 MB each · 12 MB per run</span>
+    <div class="start-grid">
+      <section class="card setup" aria-label="Check setup">
+        <fieldset class="field">
+          <legend class="field-label">What to check</legend>
+          <label class="option">
+            <input type="radio" name="source" value="demo"${live ? "" : " checked"}>
+            <span class="option-body">
+              <span class="option-name">${esc(ds.name)}</span>
+              <span class="option-desc">${esc(ds.description)}</span>
+              <span class="option-meta">Recorded run · ${d.item_count} questions · ${d.doc_count} sources · no API needed</span>
+            </span>
           </label>
-          <ul class="files" id="doc-list"></ul>
-          <p class="hint">Dates matter: evidence older than 12 months is flagged. Add a date where the file has none.</p>
-        </div>
-        <div class="field">
-          <div class="field-label mono">03 Questions</div>
-          <div class="q-pick">
-            <label class="btn btn-quiet btn-sm file-btn">
-              <input type="file" id="q-input" accept=".xlsx,.csv" class="sr-only">Choose a questionnaire (XLSX or CSV)
-            </label>
-            <span class="muted small" id="q-name">or type them below, one per line</span>
-          </div>
-          <textarea id="q-text" rows="4" placeholder="Is customer data encrypted at rest?&#10;Do you red-team your AI features?"></textarea>
-          <p class="hint" id="q-count">Up to 25 questions per run.</p>
-        </div>
-      </div>
+          <label class="option">
+            <input type="radio" name="source" value="live"${live ? " checked" : ""}>
+            <span class="option-body">
+              <span class="option-name">Your documents</span>
+              <span class="option-desc">Upload your policies and a questionnaire. The model drafts from them and code checks every quote, live.</span>
+              <span class="option-meta api-status" data-api-status></span>
+            </span>
+          </label>
+        </fieldset>
 
-      <div class="field">
-        <label class="field-label mono" for="customer-context">${live ? "04" : "02"} Who is asking?</label>
-        <textarea id="customer-context" rows="2" placeholder="e.g. EU bank, procurement review">${esc(live ? LIVE?.customerContext || "" : ds.customer_context_default)}</textarea>
-        <p class="hint">Goes into the model prompt so drafts fit the customer. It never changes what code verifies.</p>
-      </div>
-      <div class="start-actions">
-        <button class="btn btn-primary" id="run-btn" type="button">${live ? "Run live check" : "Run check"}</button>
-        ${
+        <div class="live-only"${live ? "" : " hidden"}>
+          <div class="field">
+            <div class="field-label">Documents</div>
+            <label class="drop" id="doc-drop">
+              <input type="file" id="doc-input" multiple accept=".pdf,.docx,.md,.markdown,.txt" class="sr-only">
+              <span class="drop-main">Drop PDF, DOCX, Markdown or text files, or <span class="link">choose files</span></span>
+              <span class="drop-sub">Up to 12 documents · 5 MB each · 12 MB per run</span>
+            </label>
+            <ul class="files" id="doc-list"></ul>
+            <p class="hint">Dates matter: evidence older than 12 months is flagged. Add a date where the file has none.</p>
+          </div>
+          <div class="field">
+            <div class="field-label">Questions</div>
+            <div class="q-pick">
+              <label class="btn btn-quiet btn-sm file-btn">
+                <input type="file" id="q-input" accept=".xlsx,.csv" class="sr-only">Choose a questionnaire (XLSX or CSV)
+              </label>
+              <span class="muted small" id="q-name">or type them below, one per line</span>
+            </div>
+            <textarea id="q-text" rows="4" placeholder="Is customer data encrypted at rest?&#10;Do you red-team your AI features?"></textarea>
+            <p class="hint" id="q-count">Up to 25 questions per run.</p>
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="customer-context">Who is asking?</label>
+          <textarea id="customer-context" rows="2" placeholder="e.g. EU bank, procurement review">${esc(live ? LIVE?.customerContext || "" : ds.customer_context_default)}</textarea>
+          <p class="hint">Goes into the model prompt so drafts fit the customer. It never changes what code verifies.</p>
+        </div>
+        <div class="start-actions">
+          <button class="btn btn-primary" id="run-btn" type="button">${live ? "Run live check" : "Run check"}</button>
+          ${
+            live
+              ? `<button class="link" type="button" id="cancel-btn" hidden>Cancel</button>${LIVE ? `<a class="link" href="#/overview" data-open-run="live">Open your last live run</a>` : ""}`
+              : `<a class="link" href="#/overview" data-open-run="demo">Skip to the recorded results</a>`
+          }
+        </div>
+        <div class="form-error" id="run-error" role="alert" hidden></div>
+      </section>
+
+      <aside class="start-side" aria-label="What happens when you run">
+        <div class="card side-card">
+          <div class="side-card-title">What happens when you run</div>
+          <ol class="stages" id="stages">
+            ${STAGES.map(
+              ([name, desc], i) => `<li class="stage" data-step>
+                <span class="stage-n mono">0${i + 1}</span>
+                <div><div class="stage-name">${esc(name)}</div><div class="stage-desc">${esc(desc)}</div></div>
+                <span class="stage-state">Waiting</span>
+              </li>`
+            ).join("")}
+          </ol>
+        </div>
+        <p class="footnote">${
           live
-            ? `<button class="link" type="button" id="cancel-btn" hidden>Cancel</button>${LIVE ? `<a class="link" href="#/results" data-open-run="live">Open your last live run</a>` : ""}`
-            : `<a class="link" href="#/results" data-open-run="demo">Skip to the recorded results</a>`
-        }
-      </div>
-      <div class="form-error" id="run-error" role="alert" hidden></div>
-    </section>
-    <ol class="stages" id="stages" aria-label="What happens when you run">
-      ${STAGES.map(
-        ([name, desc], i) => `<li class="stage" data-step>
-          <span class="stage-n mono">0${i + 1}</span>
-          <div><div class="stage-name">${esc(name)}</div><div class="stage-desc">${esc(desc)}</div></div>
-          <span class="stage-state mono">Waiting</span>
-        </li>`
-      ).join("")}
-    </ol>
-    <p class="footnote">${
-      live
-        ? "Your files go to the live API only for this check. Results stay in this browser."
-        : "This hosted demo replays a run the Python engine recorded against the Kestrel Cloud dataset."
-    }</p>
+            ? "Your files go to the live API only for this check. Results stay in this browser."
+            : "This hosted demo replays a run the Python engine recorded against the Kestrel Cloud dataset."
+        }</p>
+      </aside>
+    </div>
   </div>`;
 }
 
@@ -440,7 +484,7 @@ async function runDemo(btn) {
   activate(DEMO);
   const c = summarize(ITEMS);
   toast(`Check complete: ${c.ANSWER} supported, ${c.REVIEW} ${c.REVIEW === 1 ? "needs" : "need"} review, ${c.CANNOT_CLAIM} can't claim`);
-  location.hash = "#/results";
+  location.hash = "#/overview";
 }
 
 function showRunError(msg) {
@@ -523,7 +567,7 @@ async function runLive(btn) {
     activate(LIVE);
     const c = summarize(ITEMS);
     toast(`Live check complete: ${c.ANSWER} supported, ${c.REVIEW} ${c.REVIEW === 1 ? "needs" : "need"} review, ${c.CANNOT_CLAIM} can't claim`);
-    location.hash = "#/results";
+    location.hash = "#/overview";
   } catch (err) {
     clearTimeout(stageTimer);
     steps.forEach((el) => setStepState(el, "waiting"));
@@ -541,208 +585,152 @@ async function runLive(btn) {
   }
 }
 
-/* ---------- results view ---------- */
+/* ---------- shared page helpers ---------- */
 
 function runMeta() {
   const n = ITEMS.length;
-  if (RUN.kind === "demo") {
-    return `${esc(RUN.name)} · ${n} questions · ${RUN.sections.length} sections · ${esc(shortModel(RUN.model))} · ${esc(RUN.today)}`;
-  }
+  const module = RUN.moduleName ? `${RUN.moduleName} · ` : "Live check · ";
   const cost = RUN.usage?.est_cost_usd;
-  return `Live run · ${n} question${n === 1 ? "" : "s"} · ${RUN.sections.length} sections from ${RUN.docCount} document${RUN.docCount === 1 ? "" : "s"} · ${esc(shortModel(RUN.model))} · ${esc(RUN.today)}${
+  return `${esc(module)}${esc(RUN.name)} · ${n} question${n === 1 ? "" : "s"} · ${RUN.sections.length} sections · ${esc(shortModel(RUN.model))} · ${esc(RUN.today)}${
     typeof cost === "number" ? ` · $${cost.toFixed(3)}` : ""
   }`;
 }
 
-function runSwitch() {
-  if (RUN.kind === "live") return `<a class="link" href="#/results" data-switch="demo">View the Kestrel demo instead</a>`;
-  if (LIVE) return `<a class="link" href="#/results" data-switch="live">Back to your live run</a>`;
-  return `<a class="link" href="#/start" data-source="live">Check your own documents</a>`;
-}
-
-function pageHead(title, extra = "") {
+function pageHead(title, extra = "", action = "") {
   return `<header class="page-head page-head-row">
     <div>
       <h1 class="page-title">${title}</h1>
-      <p class="page-meta mono">${extra || runMeta()}</p>
+      <p class="page-sub">${extra || runMeta()}</p>
     </div>
-    <div class="page-head-side">${runSwitch()}</div>
+    ${action ? `<div class="page-head-side">${action}</div>` : ""}
   </header>`;
 }
 
-function bindSwitch() {
-  document.querySelectorAll("[data-switch]").forEach((a) =>
-    a.addEventListener("click", (e) => {
-      e.preventDefault();
-      activate(a.dataset.switch === "live" ? LIVE : DEMO);
-      render();
-    })
-  );
-  document.querySelectorAll("[data-source]").forEach((a) =>
-    a.addEventListener("click", () => {
-      state.source = a.dataset.source;
-    })
-  );
+function isReviewed(id) {
+  return !!(reviews[id] && reviews[id].length);
 }
 
-function resultsHtml() {
+function readyItems() {
+  return ITEMS.filter((it) => latestReview(it.id)?.human_action === "ACCEPT");
+}
+
+function bindPageActions() {
+  document.querySelectorAll("[data-review-filter]").forEach((el) => {
+    el.addEventListener("click", () => {
+      state.filter = el.dataset.reviewFilter || "all";
+      state.reviewed = el.dataset.reviewed || "all";
+      state.selectedId = "";
+    });
+  });
+}
+
+/* ---------- overview ---------- */
+
+function overviewHtml() {
   const c = summarize(ITEMS);
-  const total = ITEMS.length;
-  const attention = total - c.ANSWER;
-  const tile = (lvl, sub) => `
-    <button class="tile" type="button" data-level="${lvl}" aria-pressed="false">
-      ${verdict(lvl)}
-      <span class="tile-num">${c[lvl]}</span>
-      <span class="tile-sub">${sub}</span>
-    </button>`;
-  return `
-  ${pageHead("Results")}
-  <div class="tiles" role="group" aria-label="Filter by verdict">
-    ${tile("ANSWER", "Cleared to send")}
-    ${tile("REVIEW", "A person decides first")}
-    ${tile("CANNOT_CLAIM", "Claim blocked")}
-  </div>
-  <div class="toolbar">
-    <div class="subtabs" role="group" aria-label="Filter results">
-      <button type="button" data-filter="all" aria-pressed="true">All <span class="count">${total}</span></button>
-      <button type="button" data-filter="attention" aria-pressed="false">Needs attention <span class="count">${attention}</span></button>
+  const reviewed = reviewedIds().length;
+  const unreviewed = ITEMS.length - reviewed;
+  const blocked = c.CANNOT_CLAIM;
+  const ready = readyItems().length;
+  const next = ITEMS.find((it) => !isReviewed(it.id));
+  let pointer;
+  if (blocked) {
+    pointer = `<strong>${blocked} claim${blocked === 1 ? " is" : "s are"} blocked.</strong><span>Review these first so no unsupported claim reaches the customer.</span>`;
+  } else if (unreviewed) {
+    pointer = `<strong>${unreviewed} answer${unreviewed === 1 ? " needs" : "s need"} your decision.</strong><span>Work through the inbox, then export the approved answers.</span>`;
+  } else {
+    pointer = `<strong>Review is complete.</strong><span>${ready} approved answer${ready === 1 ? " is" : "s are"} ready to send.</span>`;
+  }
+  return `<div class="page overview-page">
+    ${pageHead("Overview", runMeta(), `<a class="btn btn-primary" href="#/review${next ? `/${encodeURIComponent(next.id)}` : ""}">${unreviewed ? "Continue review" : "Open review"}${icon("chevron-right")}</a>`)}
+    <section class="next-step" aria-label="What to do first">
+      <span class="next-step-icon" aria-hidden="true">${icon(blocked ? "alert" : "check")}</span>
+      <div><span class="eyebrow">What to do first</span><p>${pointer}</p></div>
+      <a class="btn btn-quiet btn-sm" href="#/review" data-review-filter="${blocked ? "CANNOT_CLAIM" : "all"}" data-reviewed="${blocked ? "all" : "unreviewed"}">${blocked ? "Review blocked claims" : unreviewed ? "Open unreviewed" : "View answers"}</a>
+    </section>
+    <div class="overview-stats" aria-label="Verdict summary">
+      ${[
+        ["ANSWER", "Supported", "Verified quotes back the draft", "ok"],
+        ["REVIEW", "Needs review", "A person must decide", "warn"],
+        ["CANNOT_CLAIM", "Can't claim", "Blocked by the evidence", "stop"],
+      ].map(([level, label, sub, cls]) => `<a class="overview-stat stat-${cls}" href="#/review" data-review-filter="${level}">
+        <span class="stat-label"><span class="status-dot" aria-hidden="true"></span>${label}</span>
+        <strong>${c[level]}</strong><span class="stat-sub">${sub}</span><span class="stat-link">View questions ${icon("chevron-right")}</span>
+      </a>`).join("")}
     </div>
-    <span class="toolbar-count mono" id="table-count"></span>
-  </div>
-  <div class="table" role="table" aria-label="Questionnaire results">
-    <div class="tr th" role="row"><span role="columnheader">ID</span><span role="columnheader">Question</span><span role="columnheader">Verdict</span><span role="columnheader">Why</span><span aria-hidden="true"></span></div>
-    <div id="rows" role="rowgroup"></div>
+    <div class="overview-lower">
+      <section class="overview-panel progress-panel">
+        <div class="panel-head"><h2>Review progress</h2><span>${Math.round((reviewed / Math.max(1, ITEMS.length)) * 100)}%</span></div>
+        <div class="big-progress" aria-label="${reviewed} of ${ITEMS.length} questions reviewed"><span style="transform:scaleX(${reviewed / Math.max(1, ITEMS.length)})"></span></div>
+        <div class="progress-numbers"><strong>${reviewed} reviewed</strong><span>${unreviewed} remaining</span></div>
+        <p>${ready} approved and ready to export. Approving a question moves you to the next open item.</p>
+        <a class="text-link" href="#/export">Go to export ${icon("chevron-right")}</a>
+      </section>
+      <section class="overview-panel run-panel">
+        <div class="panel-head"><h2>This check</h2><span class="run-kind">${RUN.kind === "live" ? "Live run" : "Recorded run"}</span></div>
+        <dl class="run-facts">
+          <div><dt>Module</dt><dd>${esc(RUN.moduleName || "Customer questionnaire")}</dd></div>
+          <div><dt>Customer context</dt><dd>${esc(RUN.customerContext || "Not provided")}</dd></div>
+          <div><dt>Evidence</dt><dd>${RUN.docCount || new Set(RUN.sections.map((s) => s.doc_id)).size} documents · ${RUN.sections.length} sections</dd></div>
+          <div><dt>Checked on</dt><dd>${esc(RUN.today)}</dd></div>
+        </dl>
+        <a class="text-link" href="#/documents">Inspect source documents ${icon("chevron-right")}</a>
+      </section>
+    </div>
   </div>`;
 }
 
+/* ---------- review inbox ---------- */
+
 function filteredItems() {
-  if (state.filter === "attention") return ITEMS.filter((it) => it.level !== "ANSWER");
-  if (VERDICTS[state.filter]) return ITEMS.filter((it) => it.level === state.filter);
-  return ITEMS;
-}
-
-function renderRows() {
-  const rowsEl = document.getElementById("rows");
-  if (!rowsEl) return;
-  const list = filteredItems();
-  rowsEl.innerHTML = list.length
-    ? list
-        .map((it) => {
-          const rev = latestReview(it.id);
-          const v = VERDICTS[it.level] || { cls: "" };
-          return `<a class="tr row v-${v.cls}" role="row" href="#/item/${encodeURIComponent(it.id)}">
-          <span class="td-id mono" role="cell">${esc(it.id)}</span>
-          <span class="td-q" role="cell">${esc(it.text)}${rechecks[it.id] ? `<span class="reviewed mono">Re-checked</span>` : ""}${
-            rev ? `<span class="reviewed mono">${esc(ACTION_LABELS[rev.human_action])}</span>` : ""
-          }</span>
-          <span class="td-v" role="cell">${verdict(it.level)}</span>
-          <span class="td-why" role="cell">${esc(oneLine(it.reason))}</span>
-          <span class="td-go" aria-hidden="true">${icon("chevron-right")}</span>
-        </a>`;
-        })
-        .join("")
-    : `<div class="state">No items match this filter.</div>`;
-  const count = document.getElementById("table-count");
-  if (count) count.textContent = `${list.length} of ${ITEMS.length}`;
-  syncFilterButtons();
-}
-
-function syncFilterButtons() {
-  document.querySelectorAll(".subtabs [data-filter]").forEach((b) => {
-    b.setAttribute("aria-pressed", String(b.dataset.filter === state.filter));
-  });
-  document.querySelectorAll(".tile[data-level]").forEach((b) => {
-    b.setAttribute("aria-pressed", String(b.dataset.level === state.filter));
+  return ITEMS.filter((it) => {
+    if (state.filter !== "all" && it.level !== state.filter) return false;
+    if (state.reviewed === "unreviewed" && isReviewed(it.id)) return false;
+    if (state.reviewed === "reviewed" && !isReviewed(it.id)) return false;
+    return true;
   });
 }
 
-function bindResults() {
-  document.querySelectorAll(".subtabs [data-filter]").forEach((b) => {
-    b.addEventListener("click", () => {
-      state.filter = b.dataset.filter;
-      renderRows();
-    });
-  });
-  document.querySelectorAll(".tile[data-level]").forEach((b) => {
-    b.addEventListener("click", () => {
-      const lvl = b.dataset.level;
-      state.filter = state.filter === lvl ? "all" : lvl;
-      renderRows();
-    });
-  });
-  renderRows();
+function reviewListItem(it, selected) {
+  const rev = latestReview(it.id);
+  return `<a class="inbox-row v-${VERDICTS[it.level]?.cls || ""}${selected ? " is-selected" : ""}" href="#/review/${encodeURIComponent(it.id)}"${selected ? ' aria-current="true"' : ""}>
+    <span class="inbox-row-top"><span class="mono">${esc(it.id)}</span>${rev ? `<span class="review-state is-${ACTION_CLASS[rev.human_action]}">${esc(ACTION_LABELS[rev.human_action])}</span>` : `<span class="unread-dot"><span class="sr-only">Unreviewed</span></span>`}</span>
+    <span class="inbox-question">${esc(it.text)}</span>
+    <span class="inbox-row-bottom">${verdict(it.level)}${rechecks[it.id] ? `<span class="recheck-mini">Re-checked</span>` : ""}</span>
+  </a>`;
 }
-
-function exportCsv() {
-  if (!RUN) return;
-  const head = ["id", "question", "level", "draft_answer", "citations", "flags", "ask_whom", "ask_what", "confirmed_by"];
-  const rows = ITEMS.map((it) => [
-    it.id,
-    it.text,
-    it.level,
-    it.draft_answer || "",
-    it.citations.map((c) => `${c.doc_id} ${c.section_id}: ${c.quote}`).join(" | "),
-    it.flags.join("; "),
-    it.ask_whom || "",
-    it.ask_what || "",
-    rechecks[it.id] ? `${rechecks[it.id].attestation.attested_by} (${rechecks[it.id].attestation.date})` : "",
-  ]);
-  const csv = [head, ...rows]
-    .map((r) => r.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(","))
-    .join("\r\n");
-  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = RUN.kind === "demo" ? "evidence-check-kestrel.csv" : `evidence-check-${RUN.today}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast(`Exported ${ITEMS.length} items to CSV`);
-}
-
-/* ---------- item view ---------- */
 
 function sourcesHtml(it) {
   const map = sectionsFor(it);
   const groups = citationGroups(it);
   const body = groups.length
-    ? `<div class="src-list">${groups.map((g) => sourceDocHtml(g, map)).join("")}</div>`
-    : `<div class="src-empty"><strong>No source section is cited.</strong> Nothing in the documents backs this item, so it was routed to a person instead of answered.</div>`;
-  return `<aside class="sources" aria-label="Source documents">
-    <div class="block-head"><h2 class="block-title">Sources</h2><span class="mono muted">${groups.length} cited section${groups.length === 1 ? "" : "s"}</span></div>
-    ${body}
-    <p class="footnote">Highlighted text is the model's quote. Code matched each quote word for word against the stored text before setting the badge.</p>
+    ? `<div class="src-list" id="src-list">${groups.map((g) => sourceDocHtml(g, map)).join("")}</div>`
+    : `<div class="src-list" id="src-list"><div class="srcbox-empty"><strong>No source section is cited.</strong> Nothing in the documents backs this item, so it was routed to a person instead of answered.</div></div>`;
+  return `<aside class="sources-pane" aria-label="Evidence for ${esc(it.id)}">
+    <div class="srcbox">
+      <div class="srcbox-head"><h2>Evidence</h2><span class="srcbox-count">${groups.length} section${groups.length === 1 ? "" : "s"}</span></div>
+      ${body}
+      ${groups.length ? `<p class="srcbox-note">Highlights are exact quotes, matched word for word by code.</p>` : ""}
+    </div>
   </aside>`;
 }
 
 function historyHtml(id) {
   const list = (reviews[id] || []).slice().reverse();
-  if (!list.length) {
-    return `<p class="muted small">No reviews yet. Nothing is final until a person approves, edits, or rejects it.</p>`;
-  }
-  return `<ul class="history">${list
-    .map(
-      (e) => `<li class="h-${ACTION_CLASS[e.human_action] || "edit"}">
-        <div class="h-top"><span class="h-act">${esc(ACTION_LABELS[e.human_action] || e.human_action)}</span><span class="mono muted">${esc(e.reviewer)} · ${esc(formatWhen(e.timestamp))}</span></div>
-        <div class="h-answer">${e.final_answer ? esc(e.final_answer) : "Rejected. No answer will be sent."}</div>
-      </li>`
-    )
-    .join("")}</ul>`;
+  if (!list.length) return `<p class="muted small">No decisions recorded yet.</p>`;
+  return `<ul class="history">${list.map((e) => `<li class="h-${ACTION_CLASS[e.human_action] || "edit"}">
+    <div class="h-top"><span class="h-act">${esc(ACTION_LABELS[e.human_action] || e.human_action)}</span><span class="mono muted">${esc(e.reviewer)} · ${esc(formatWhen(e.timestamp))}</span></div>
+    <div class="h-answer">${e.final_answer ? esc(e.final_answer) : "Rejected. No answer will be sent."}</div>
+  </li>`).join("")}</ul>`;
 }
 
-function aloneHtml(it) {
+function aloneContent(it) {
   const base = it.baseline || {};
   if (!base.level) return "";
   const same = base.level === it.level;
-  return `<details class="alone">
-    <summary><span class="alone-chev" aria-hidden="true">${icon("chevron-right")}</span><span>Model alone said</span>${verdict(base.level)}</summary>
-    <div class="alone-body">
-      <p class="muted small">Same model, same question, plain prompt, no code checks. ${same ? "The harness reached the same verdict." : "The harness changed this verdict."}</p>
-      <p class="alone-text">${esc(base.draft_answer || "")}</p>
-    </div>
-  </details>`;
+  return `<div class="model-alone"><h3>Model alone said ${verdict(base.level)}</h3>
+    <p class="muted small">Same model and question, without code checks. ${same ? "It reached the same verdict." : "The evidence harness changed this verdict."}</p>
+    <p class="alone-text">${esc(base.draft_answer || "")}</p></div>`;
 }
 
 function recheckBanner(it) {
@@ -751,144 +739,117 @@ function recheckBanner(it) {
   const a = rc.attestation;
   const attestCites = it.citations.filter((c) => /^ATTEST-/.test(c.doc_id)).length;
   const only = attestCites > 0 && attestCites === it.citations.length;
-  const rests =
-    attestCites === 0
-      ? `The confirmation from <strong>${esc(a.attested_by)}</strong> was not enough to change what the documents show.`
-      : `This result rests ${only ? "on" : "partly on"} the word of <strong>${esc(a.attested_by)}</strong>, given ${esc(a.date)}, ${
-          only ? "not on a document" : "as well as on your documents"
-        }. Keep their confirmation with the deal file.`;
-  return `<div class="recheck-banner">
-    <div class="rb-top">
-      <span class="rb-label">Re-checked with a confirmation</span>
-      <span class="rb-change">${verdict(rc.before.level)}<span class="rb-arrow" aria-hidden="true">→</span><span class="sr-only">now</span>${verdict(it.level)}</span>
-    </div>
-    <p>${rests}</p>
-    <button type="button" class="link" id="undo-recheck">Restore the original verdict</button>
-  </div>`;
+  const rests = attestCites === 0
+    ? `The confirmation from <strong>${esc(a.attested_by)}</strong> was not enough to change what the documents show.`
+    : `This result rests ${only ? "on" : "partly on"} the word of <strong>${esc(a.attested_by)}</strong>, given ${esc(a.date)}. Keep their confirmation with the deal file.`;
+  return `<div class="recheck-banner"><div class="rb-top"><span class="rb-label">Re-checked with a confirmation</span><span class="rb-change">${verdict(rc.before.level)}<span aria-hidden="true">→</span>${verdict(it.level)}</span></div><p>${rests}</p><button type="button" class="link" id="undo-recheck">Restore original verdict</button></div>`;
 }
 
 function confirmHtml(it) {
   const original = RUN.items.find((x) => x.id === it.id) || it;
-  if (original.level === "ANSWER") return "";
-  if (!(original.ask_whom || original.ask_what)) return "";
+  if (original.level === "ANSWER" || !(original.ask_whom || original.ask_what)) return "";
   const who = original.ask_whom || "the owner";
   const prev = rechecks[it.id]?.attestation;
-  return `<details class="confirm">
-    <summary><span class="alone-chev" aria-hidden="true">${icon("chevron-right")}</span><span>${
-      prev ? "Change the confirmation and re-check" : `Got an answer from ${esc(who)}? Record it and re-check`
-    }</span></summary>
-    <div class="confirm-body">
-      <p class="muted small">Paste what they confirmed, with their name and the date. ${esc(it.id)} is checked again against the same documents plus this statement. If it passes, the result says it rests on their word.</p>
-      <label class="field-label mono" for="att-text">What they confirmed</label>
+  return `<details class="confirm"><summary><span class="alone-chev" aria-hidden="true">${icon("chevron-right")}</span><span>${prev ? "Change confirmation and re-check" : `Got an answer from ${esc(who)}? Record it and re-check`}</span></summary>
+    <div class="confirm-body"><p class="muted small">The same documents and this statement are checked again. Code verifies the quote and date, not whether the statement is true.</p>
+      <label class="field-label" for="att-text">What they confirmed</label>
       <textarea id="att-text" rows="3" placeholder="${esc(original.ask_what ? "Answering: " + original.ask_what : "Their confirmation, in their words")}">${esc(prev?.text || "")}</textarea>
-      <div class="confirm-row">
-        <label><span class="field-label mono">Confirmed by</span><input type="text" id="att-by" placeholder="Name, role" value="${esc(prev?.attested_by || "")}" maxlength="80"></label>
-        <label><span class="field-label mono">On</span><input type="date" id="att-date" value="${esc(prev?.date || api.todayIso())}"></label>
-      </div>
-      <div class="confirm-actions">
-        <button class="btn btn-quiet btn-sm" type="button" id="recheck-btn" data-needs-api>Re-check ${esc(it.id)}</button>
-        <span class="small api-status" data-api-status></span>
-      </div>
+      <div class="confirm-row"><label><span class="field-label">Confirmed by</span><input type="text" id="att-by" placeholder="Name, role" value="${esc(prev?.attested_by || "")}" maxlength="80"></label><label><span class="field-label">On</span><input type="date" id="att-date" value="${esc(prev?.date || api.todayIso())}"></label></div>
+      <div class="confirm-actions"><button class="btn btn-quiet btn-sm" type="button" id="recheck-btn" data-needs-api>Re-check ${esc(it.id)}</button><span class="small api-status" data-api-status></span></div>
       <div class="form-error" id="recheck-error" role="alert" hidden></div>
-    </div>
-  </details>`;
+    </div></details>`;
 }
 
-function itemHtml(it) {
+const TOPIC_WORDS = { ai: "AI", mfa: "MFA", soc2: "SOC 2", dpa: "DPA" };
+function topicLabel(topic) {
+  return String(topic || "").split(/[-_\s]+/).filter(Boolean).map((w, i) => TOPIC_WORDS[w.toLowerCase()] || (i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(" ");
+}
+
+function itemDetailHtml(it) {
   const v = VERDICTS[it.level] || { cls: "" };
   const { prose } = splitReason(it.reason);
   const attest = it.citations.filter((c) => /^ATTEST-/.test(c.doc_id)).length;
   const byPerson = rechecks[it.id] && attest > 0 && attest === it.citations.length;
   const who = rechecks[it.id]?.attestation.attested_by;
-  const meaningText =
-    byPerson && it.level === "ANSWER" ? `Supported by a confirmation from ${who}, not by a document. Cleared to send if you accept their word.` : "";
-  const replyNote = byPerson && it.level === "ANSWER" ? `Rests on the confirmation from ${who}, matched word for word. No document backs it yet.` : "";
-  const idx = ITEMS.findIndex((x) => x.id === it.id);
-  const prev = ITEMS[idx - 1];
-  const next = ITEMS[idx + 1];
-
-  return `
-  <div class="item-top">
-    <a class="link link-back" href="#/results">${icon("arrow-left")}All results</a>
-    <div class="item-nav mono">
-      ${prev ? `<a href="#/item/${encodeURIComponent(prev.id)}" aria-label="Previous question ${esc(prev.id)}">‹ ${esc(prev.id)}</a>` : `<span></span>`}
-      <span class="muted">${idx + 1} of ${ITEMS.length}</span>
-      ${next ? `<a href="#/item/${encodeURIComponent(next.id)}" aria-label="Next question ${esc(next.id)}">${esc(next.id)} ›</a>` : `<span></span>`}
-    </div>
-  </div>
-  <div class="item-grid">
-    <div class="item-main">
-      <article class="item v-${v.cls}">
-        <p class="item-meta mono">${esc(it.id)} · ${esc(it.topic)}${it.trap ? ` · trap ${esc(it.trap)}` : ""}${it.holdout ? " · holdout" : ""}${RUN.kind === "live" ? " · live run" : ""}</p>
-        <h1 class="item-q">${esc(it.text)}</h1>
+  const meaningText = byPerson && it.level === "ANSWER" ? `Supported by a confirmation from ${who}, not by a document. Approve only if you accept their word.` : "";
+  const rev = latestReview(it.id);
+  const checks = checkRows(it, sectionsFor(it));
+  return `<div class="review-detail-inner">
+    <header class="detail-head">
+      <div class="item-chips"><span class="chip mono">${esc(it.id)}</span>${it.topic ? `<span class="chip">${esc(topicLabel(it.topic))}</span>` : ""}${rev ? `<span class="chip decision-chip">${esc(ACTION_LABELS[rev.human_action])} by ${esc(rev.reviewer)}</span>` : ""}</div>
+      <h2 class="item-q">${esc(it.text)}</h2>
+    </header>
+    <div class="review-columns">
+      <div class="answer-pane">
         ${recheckBanner(it)}
-        <div class="item-verdict">${verdict(it.level, { meaning: true, meaningText })}</div>
-
-        <section class="block">
-          <h2 class="block-title">Why</h2>
-          <p class="reason">${esc(prose)}</p>
+        <div class="vcard v-${v.cls}"><div class="vcard-body">${verdict(it.level, { meaning: true, meaningText })}</div></div>
+        <section class="why-block"><h3>Why this verdict</h3><p>${esc(prose)}</p></section>
+        <section class="answer-editor" aria-labelledby="reply-label">
+          <div class="answer-editor-head"><div><h3 id="reply-label">Draft reply</h3><p>Edit the wording if needed, then approve.</p></div><button type="button" class="reply-copy" data-copy-reply>${icon("copy")}<span>Copy</span></button></div>
+          <textarea id="final-answer" rows="8" spellcheck="true" aria-label="Final answer">${esc(rev?.final_answer ?? it.draft_answer ?? "")}</textarea>
+          <div class="reviewer-line"><label for="reviewer-name">Reviewer</label><input type="text" id="reviewer-name" placeholder="Your name" value="${esc(getReviewerName())}" autocomplete="name" maxlength="60"><span>Saved in this browser</span></div>
+          <div class="decision-actions"><button class="btn btn-approve" type="button" data-action="ACCEPT">Approve &amp; next <kbd>A</kbd></button><button class="btn btn-quiet" type="button" data-action="EDIT">Save edit</button><button class="btn btn-reject" type="button" data-action="REJECT">Reject</button></div>
+          <div id="review-flash" aria-live="polite"></div>
         </section>
-
-        <section class="block">
-          <h2 class="block-title">Code checks</h2>
-          ${checksHtml(checkRows(it, sectionsFor(it)))}
-        </section>
-
-        ${
-          it.flags.length
-            ? `<section class="block">
-                <h2 class="block-title">Flags</h2>
-                <ul class="flags flags-full">${it.flags
-                  .map(
-                    (f) => `<li><span class="flag-name">${esc(FLAGS[f]?.label || f)}</span><code>${esc(f)}</code><span class="flag-desc">${esc(FLAGS[f]?.desc || "")}</span></li>`
-                  )
-                  .join("")}</ul>
-              </section>`
-            : ""
-        }
-
-        <section class="block">${replyHtml(it, { note: replyNote })}</section>
-
         ${askHtml(it)}
         ${confirmHtml(it)}
-      </article>
-
-      <section class="decision" id="decision" aria-labelledby="decision-h">
-        <h2 class="block-title" id="decision-h">Your decision</h2>
-        <div class="decision-who">
-          <label for="reviewer-name">Reviewer</label>
-          <input type="text" id="reviewer-name" placeholder="Your name" value="${esc(getReviewerName())}" autocomplete="name" maxlength="60">
-          <span class="muted small">Saved in this browser only.</span>
-        </div>
-        <label class="field-label mono" for="final-answer">Final answer</label>
-        <textarea id="final-answer" rows="5" spellcheck="true">${esc(it.draft_answer || "")}</textarea>
-        <div class="decision-actions">
-          <button class="btn btn-sm btn-approve" type="button" data-action="ACCEPT">Approve</button>
-          <button class="btn btn-sm btn-quiet" type="button" data-action="EDIT">Save edit</button>
-          <button class="btn btn-sm btn-reject" type="button" data-action="REJECT">Reject</button>
-          <span class="muted small">Approve sends the text above. Save edit records your wording. Reject sends nothing.</span>
-        </div>
-        <div id="review-flash" aria-live="polite"></div>
-        <h3 class="history-title">Review history</h3>
-        <div id="review-history">${historyHtml(it.id)}</div>
-      </section>
-
-      ${aloneHtml(it)}
+        <details class="secondary-details"><summary><span class="alone-chev" aria-hidden="true">${icon("chevron-right")}</span><span>Code checks${it.flags.length ? ` and ${it.flags.length} flag${it.flags.length === 1 ? "" : "s"}` : ""}</span><span class="secondary-count">${checks.length}</span></summary><div class="secondary-body">
+          ${checksHtml(checks)}
+          ${it.flags.length ? `<ul class="flags">${it.flags.map((f) => `<li><span class="flag-ico" aria-hidden="true">${icon("alert")}</span><div><div class="flag-top"><span class="flag-name">${esc(FLAGS[f]?.label || f)}</span><code>${esc(f)}</code></div><div class="flag-desc">${esc(FLAGS[f]?.desc || "")}</div></div></li>`).join("")}</ul>` : ""}
+          ${aloneContent(it)}
+        </div></details>
+        <details class="secondary-details history-details"><summary><span class="alone-chev" aria-hidden="true">${icon("chevron-right")}</span><span>Review history</span><span class="secondary-count">${(reviews[it.id] || []).length}</span></summary><div class="secondary-body" id="review-history">${historyHtml(it.id)}</div></details>
+      </div>
+      ${sourcesHtml(it)}
     </div>
-    ${sourcesHtml(it)}
   </div>`;
 }
 
-function missingHtml(id) {
-  return `<div class="state"><strong>No question called “${esc(id)}”.</strong> This item is not in the ${RUN.kind === "demo" ? "recorded" : "live"} run. <a class="link" href="#/results">Back to results</a></div>`;
+function reviewHtml(route) {
+  const list = filteredItems();
+  let selected = BY_ID[route.id] || BY_ID[state.selectedId];
+  if (!selected || !list.some((it) => it.id === selected.id)) selected = list[0] || null;
+  if (selected) state.selectedId = selected.id;
+  const unreviewed = ITEMS.length - reviewedIds().length;
+  return `<div class="review-page">
+    <header class="review-titlebar"><div><h1 class="page-title">Review questions</h1><p>${unreviewed} unreviewed · ${readyItems().length} approved</p></div><span class="keyboard-note"><kbd>J</kbd><kbd>K</kbd> move <span>·</span> <kbd>A</kbd> approve <span>·</span> <kbd>E</kbd> edit</span></header>
+    <div class="inbox">
+      <aside class="inbox-list" aria-label="Question inbox">
+        <div class="inbox-filters">
+          <label><span class="sr-only">Filter by verdict</span><select id="verdict-filter"><option value="all">All verdicts</option><option value="REVIEW"${state.filter === "REVIEW" ? " selected" : ""}>Needs review</option><option value="CANNOT_CLAIM"${state.filter === "CANNOT_CLAIM" ? " selected" : ""}>Can't claim</option><option value="ANSWER"${state.filter === "ANSWER" ? " selected" : ""}>Supported</option></select></label>
+          <label><span class="sr-only">Filter by reviewed state</span><select id="reviewed-filter"><option value="all">All states</option><option value="unreviewed"${state.reviewed === "unreviewed" ? " selected" : ""}>Unreviewed</option><option value="reviewed"${state.reviewed === "reviewed" ? " selected" : ""}>Reviewed</option></select></label>
+        </div>
+        <div class="inbox-count"><span>${list.length} question${list.length === 1 ? "" : "s"}</span><span>${unreviewed} open</span></div>
+        <div class="inbox-rows">${list.length ? list.map((it) => reviewListItem(it, selected?.id === it.id)).join("") : `<div class="inbox-empty"><strong>No questions match.</strong><span>Change the filters to see more of this run.</span><button class="link" id="clear-filters" type="button">Clear filters</button></div>`}</div>
+      </aside>
+      <section class="review-detail" aria-label="Selected question">${selected ? itemDetailHtml(selected) : `<div class="detail-empty"><span>${icon("inbox")}</span><h2>Nothing to review here</h2><p>Clear the filters or choose another question.</p></div>`}</section>
+    </div>
+  </div>`;
 }
 
-function bindItem(it) {
-  document.querySelectorAll(".decision-actions [data-action]").forEach((btn) => {
-    btn.addEventListener("click", () => doAction(btn.dataset.action, it));
+function bindReview(it) {
+  document.getElementById("verdict-filter")?.addEventListener("change", (e) => {
+    state.filter = e.target.value;
+    state.selectedId = "";
+    location.hash = "#/review";
+    render();
   });
+  document.getElementById("reviewed-filter")?.addEventListener("change", (e) => {
+    state.reviewed = e.target.value;
+    state.selectedId = "";
+    location.hash = "#/review";
+    render();
+  });
+  document.getElementById("clear-filters")?.addEventListener("click", () => {
+    state.filter = "all";
+    state.reviewed = "all";
+    state.selectedId = "";
+    render();
+  });
+  if (!it) return;
+  document.querySelectorAll(".decision-actions [data-action]").forEach((btn) => btn.addEventListener("click", () => doAction(btn.dataset.action, it)));
   const nameInput = document.getElementById("reviewer-name");
-  if (nameInput) nameInput.addEventListener("change", () => setReviewerName(nameInput.value.trim()));
+  nameInput?.addEventListener("change", () => setReviewerName(nameInput.value.trim()));
   document.getElementById("recheck-btn")?.addEventListener("click", () => doRecheck(it));
   document.getElementById("undo-recheck")?.addEventListener("click", () => {
     delete rechecks[it.id];
@@ -899,15 +860,22 @@ function bindItem(it) {
     toast(`Restored the original verdict for ${it.id}`);
     render();
   });
+  document.querySelector("[data-copy-reply]")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    try {
+      if (!(await copyText(document.getElementById("final-answer")?.value || it.draft_answer || ""))) throw new Error("copy failed");
+      btn.classList.add("is-done");
+      btn.querySelector("span").textContent = "Copied";
+      toast("Reply copied");
+      setTimeout(() => { if (document.body.contains(btn)) { btn.classList.remove("is-done"); btn.querySelector("span").textContent = "Copy"; } }, 1600);
+    } catch { toast("Couldn't copy. Select the reply text and copy it.", false); }
+  });
   syncApiUi();
 }
 
 async function doRecheck(it) {
   const errEl = document.getElementById("recheck-error");
-  const showErr = (m) => {
-    errEl.hidden = !m;
-    errEl.textContent = m || "";
-  };
+  const showErr = (m) => { errEl.hidden = !m; errEl.textContent = m || ""; };
   showErr("");
   const text = document.getElementById("att-text").value.trim();
   const by = document.getElementById("att-by").value.trim();
@@ -915,7 +883,6 @@ async function doRecheck(it) {
   if (!text) return showErr("Paste what they confirmed.");
   if (!by) return showErr("Add who confirmed it. A confirmation without a name can't be relied on.");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return showErr("Add the date they confirmed it.");
-
   const btn = document.getElementById("recheck-btn");
   const original = RUN.items.find((x) => x.id === it.id) || it;
   const question = { id: original.id, text: original.text, topic: original.topic };
@@ -936,22 +903,10 @@ async function doRecheck(it) {
       form.append("today", RUN.today);
       result = await api.recheckFiles(form);
     } else {
-      result = await api.recheck({
-        documents: api.documentsFromSections(RUN.sections),
-        question,
-        customer_context: RUN.customerContext || null,
-        attestation: { text, attested_by: by, date },
-        today: RUN.today,
-      });
+      result = await api.recheck({ documents: api.documentsFromSections(RUN.sections), question, customer_context: RUN.customerContext || null, attestation: { text, attested_by: by, date }, today: RUN.today });
     }
-    // Keep fields the API doesn't return (trap ids, the model-alone comparison) from the original item.
     const updated = { ...original, ...result };
-    rechecks[it.id] = {
-      item: updated,
-      attestation: { text, attested_by: by, date },
-      before: { level: original.level, reason: original.reason },
-      at: new Date().toISOString(),
-    };
+    rechecks[it.id] = { item: updated, attestation: { text, attested_by: by, date }, before: { level: original.level, reason: original.reason }, at: new Date().toISOString() };
     writeJson(rechecksKey(RUN), rechecks);
     ITEMS = ITEMS.map((x) => (x.id === it.id ? updated : x));
     BY_ID[it.id] = updated;
@@ -978,105 +933,232 @@ function doAction(action, it) {
   setReviewerName(reviewer);
   const text = (answerEl.value || "").trim();
   let final = null;
-  if (action === "ACCEPT") {
-    final = text || it.draft_answer || null;
-  } else if (action === "EDIT") {
-    if (!text) {
-      answerEl.focus();
-      toast("Write the final answer, then press Save edit.", false);
-      return;
-    }
+  if (action === "ACCEPT") final = text || it.draft_answer || null;
+  if (action === "EDIT") {
+    if (!text) { answerEl.focus(); toast("Write the final answer, then press Save edit.", false); return; }
     final = text;
   }
-  const entry = {
-    item_id: it.id,
-    agent_level: it.level,
-    human_action: action,
-    final_answer: final,
-    reviewer,
-    timestamp: new Date().toISOString(),
-  };
+  const entry = { item_id: it.id, agent_level: it.level, human_action: action, final_answer: final, reviewer, timestamp: new Date().toISOString() };
   reviews[it.id] = [...(reviews[it.id] || []), entry];
   writeJson(reviewsKey(RUN), reviews);
-
-  document.getElementById("review-flash").innerHTML = `<div class="flash h-${ACTION_CLASS[action]}"><span class="mark" aria-hidden="true">${
-    action === "REJECT" ? "✗" : "✓"
-  }</span>${esc(ACTION_LABELS[action])} by ${esc(reviewer)} · ${esc(formatWhen(entry.timestamp))}</div>`;
-  document.getElementById("review-history").innerHTML = historyHtml(it.id);
-  updateProgress();
-
-  const messages = {
-    ACCEPT: `Approved. ${it.id} is ready to send`,
-    EDIT: `Edit saved for ${it.id}`,
-    REJECT: `Rejected. ${it.id} will not be sent`,
-  };
+  const messages = { ACCEPT: `Approved ${it.id}. Ready to send.`, EDIT: `Edit saved for ${it.id}. Approve it when ready.`, REJECT: `Rejected ${it.id}. It will not be sent.` };
   toast(messages[action]);
+  if (action === "ACCEPT") {
+    const currentList = filteredItems();
+    const idx = currentList.findIndex((x) => x.id === it.id);
+    const next = [...currentList.slice(idx + 1), ...currentList.slice(0, idx)].find((x) => x.id !== it.id && !isReviewed(x.id));
+    state.selectedId = next?.id || "";
+    location.hash = next ? `#/review/${encodeURIComponent(next.id)}` : "#/review";
+    render();
+  } else {
+    render();
+  }
 }
 
-/* ---------- gaps view ---------- */
+/* ---------- people to ask ---------- */
 
-function gapGroups() {
+function peopleGroups() {
   const map = new Map();
-  ITEMS.filter((it) => it.level !== "ANSWER").forEach((it) => {
-    let keys = [...new Set(it.flags)];
-    if (!keys.length) keys = [it.gap_type && it.gap_type !== "NONE" ? it.gap_type : "CLAIM_NOT_TRUE"];
-    keys.forEach((k) => {
-      if (!map.has(k)) map.set(k, []);
-      map.get(k).push(it);
-    });
+  ITEMS.filter((it) => it.level !== "ANSWER" && !isReviewed(it.id)).forEach((it) => {
+    const who = it.ask_whom || "Owner not assigned";
+    if (!map.has(who)) map.set(who, []);
+    map.get(who).push(it);
   });
-  return [...map.entries()]
-    .map(([key, items]) => ({ key, items, meta: FLAGS[key] || { label: key, desc: "" } }))
-    .sort((a, b) => b.items.length - a.items.length || a.meta.label.localeCompare(b.meta.label));
+  return [...map.entries()].map(([who, items]) => ({ who, items })).sort((a, b) => b.items.length - a.items.length || a.who.localeCompare(b.who));
 }
 
-function fixEntries(items) {
-  const seen = new Set();
-  const out = [];
-  items.forEach((it) => {
-    if (!it.ask_whom && !it.ask_what) return;
-    const k = `${it.ask_whom}|${it.ask_what}`;
-    if (seen.has(k)) return;
-    seen.add(k);
-    out.push(`<div class="fix">
-      <div class="fix-who">${esc(it.ask_whom || "Owner")} <span class="mono muted">for ${esc(it.id)}</span></div>
-      <div class="fix-what">${esc(it.ask_what || "")}</div>
-    </div>`);
-  });
-  return out.length
-    ? out.join("")
-    : `<div class="fix"><div class="fix-what">No single owner is named. Decide who owns this answer, then fix the source document so the question can be answered.</div></div>`;
+function gapTags(it) {
+  const tags = [...new Set([it.gap_type, ...(it.flags || [])].filter((f) => f === "MISSING_DOC" || f === "MISSING_CONTROL"))];
+  return tags.map((f) => `<span class="gap-tag">${esc(FLAGS[f]?.label || f)}</span>`).join("");
 }
 
-function gapsHtml() {
-  const groups = gapGroups();
-  const blocked = ITEMS.filter((it) => it.level !== "ANSWER").length;
-  const rows = groups
-    .map(
-      (g) => `<article class="gap">
-        <div class="gap-count"><span class="gap-n">${g.items.length}</span><span class="mono muted">item${g.items.length === 1 ? "" : "s"} blocked</span></div>
-        <div class="gap-main">
-          <h2 class="gap-title">${esc(g.meta.label)} <code>${esc(g.key)}</code></h2>
-          <p class="muted">${esc(g.meta.desc)}</p>
-          <ul class="gap-items">
-            ${g.items
-              .map(
-                (it) => `<li><a href="#/item/${encodeURIComponent(it.id)}"><span class="mono">${esc(it.id)}</span><span>${esc(it.text)}</span>${verdict(it.level)}</a></li>`
-              )
-              .join("")}
-          </ul>
-        </div>
-        <div class="gap-fix">
-          <div class="field-label mono">Suggested fix</div>
-          ${fixEntries(g.items)}
-        </div>
-      </article>`
-    )
-    .join("");
-  return `
-  ${pageHead("Gaps", `${groups.length} gap${groups.length === 1 ? "" : "s"} · ${blocked} of ${ITEMS.length} items can't be sent as drafted`)}
-  <p class="page-lede">Sorted by how many answers each gap blocks, so fixing the top one unblocks the most. Each fix says who to ask and what to ask.</p>
-  <div class="gaps">${rows || `<div class="state">No gaps: every item is supported by a verified quote.</div>`}</div>`;
+function personCopyText(group) {
+  return [`Questions for ${group.who}`, "", ...group.items.flatMap((it) => [`${it.id} — ${it.text}`, `Ask: ${it.ask_what || "Review this question and provide the missing evidence."}`, ""])].join("\n");
+}
+
+function peopleHtml() {
+  const groups = peopleGroups();
+  const open = groups.reduce((n, g) => n + g.items.length, 0);
+  return `<div class="page people-page">
+    ${pageHead("People to ask", `${groups.length} ${groups.length === 1 ? "person or team" : "people or teams"} · ${open} open item${open === 1 ? "" : "s"}`)}
+    <p class="page-lede">Each person gets one focused list. Copy it into email or Slack, then record their answer on the question when it comes back.</p>
+    <div class="people-grid">${groups.length ? groups.map((g, i) => {
+      const initials = g.who.split(/\s+/).filter((w) => !["and", "the"].includes(w.toLowerCase())).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+      return `<section class="person-card"><header class="person-head"><span class="person-avatar" aria-hidden="true">${esc(initials || "?")}</span><div><h2>${esc(g.who)}</h2><p>${g.items.length} open item${g.items.length === 1 ? "" : "s"}</p></div><button class="btn btn-quiet btn-sm" type="button" data-copy-person="${i}">${icon("copy")}Copy list</button></header><div class="person-items">${g.items.map((it) => `<article class="person-item"><div class="person-item-meta"><a class="mono" href="#/review/${encodeURIComponent(it.id)}">${esc(it.id)}</a>${gapTags(it)}${verdict(it.level)}</div><h3>${esc(it.text)}</h3><p>${esc(it.ask_what || "Review this question and provide the missing evidence.")}</p><a class="text-link" href="#/review/${encodeURIComponent(it.id)}">Open question ${icon("chevron-right")}</a></article>`).join("")}</div></section>`;
+    }).join("") : `<div class="state empty-all"><strong>No one is waiting on you.</strong> Every open follow-up has been reviewed.</div>`}</div>
+  </div>`;
+}
+
+function bindPeople() {
+  document.querySelectorAll("[data-copy-person]").forEach((btn) => btn.addEventListener("click", async () => {
+    const group = peopleGroups()[Number(btn.dataset.copyPerson)];
+    try {
+      if (!(await copyText(personCopyText(group)))) throw new Error("copy failed");
+      btn.classList.add("is-copied");
+      btn.innerHTML = `${icon("check")}Copied`;
+      toast(`Copied ${group.items.length} question${group.items.length === 1 ? "" : "s"} for ${group.who}`);
+    } catch { toast("Couldn't copy. Select the questions and copy them.", false); }
+  }));
+}
+
+/* ---------- documents ---------- */
+
+function documentGroups() {
+  const map = new Map();
+  RUN.sections.forEach((s) => {
+    if (!map.has(s.doc_id)) map.set(s.doc_id, []);
+    map.get(s.doc_id).push(s);
+  });
+  return [...map.entries()].map(([id, sections]) => {
+    const first = sections[0];
+    const title = String(first.title || id).split(" — ")[0];
+    const dates = [...new Set(sections.map((s) => s.doc_date).filter(Boolean))].sort();
+    const reviews = [...new Set(sections.map((s) => s.last_reviewed).filter(Boolean))].sort();
+    return { id, sections, title, date: dates[dates.length - 1] || "", dateRange: dates.length > 1 ? `${dates[0]} – ${dates[dates.length - 1]}` : dates[0] || "Not recorded", lastReviewed: reviews[reviews.length - 1] || "", sourceType: first.source_type || "DOC" };
+  }).sort((a, b) => a.title.localeCompare(b.title));
+}
+
+function olderThan12Months(date) {
+  if (!date || !RUN.today) return false;
+  const d = new Date(`${date}T00:00:00Z`);
+  const today = new Date(`${RUN.today}T00:00:00Z`);
+  if (Number.isNaN(d.getTime()) || Number.isNaN(today.getTime())) return false;
+  const cutoff = new Date(today);
+  cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 1);
+  return d < cutoff;
+}
+
+function sourceTypeLabel(type) {
+  return { CONFIG: "Live configuration", HUMAN_ATTESTATION: "Human confirmation", DOC: "Document" }[type] || type;
+}
+
+function documentsHtml() {
+  const docs = documentGroups();
+  const old = docs.filter((d) => olderThan12Months(d.date)).length;
+  const overdue = docs.filter((d) => olderThan12Months(d.lastReviewed)).length;
+  return `<div class="page documents-page">
+    ${pageHead("Documents", `${docs.length} source${docs.length === 1 ? "" : "s"} · ${RUN.sections.length} sections · ${old} older than 12 months`)}
+    <div class="document-notice">${icon("clock")}<p><strong>Dates are part of the evidence.</strong> Documents older than 12 months are marked. A missing review date stays “Not recorded” rather than being assumed current.</p></div>
+    <div class="document-table"><div class="document-table-head"><span>Source</span><span>Sections</span><span>Document date</span><span>Last reviewed</span><span></span></div>
+      ${docs.map((d) => `<details class="document-row"><summary><span class="doc-name"><span class="doc-icon">${icon(d.sourceType === "CONFIG" ? "results" : "documents")}</span><span><strong title="${esc(d.title)}">${esc(d.title)}</strong><small>${esc(d.id)} · ${esc(sourceTypeLabel(d.sourceType))}</small></span></span><span class="doc-sections">${d.sections.length}</span><span class="doc-date">${esc(d.dateRange)}${olderThan12Months(d.date) ? `<span class="date-flag">Older than 12 months</span>` : ""}</span><span class="doc-date">${esc(d.lastReviewed || "Not recorded")}${olderThan12Months(d.lastReviewed) ? `<span class="date-flag">Review overdue</span>` : ""}</span><span class="doc-chevron">${icon("chevron-right")}</span></summary><div class="section-list">${d.sections.map((s) => `<div class="section-row"><span class="mono">${esc(s.section_id)}</span><span>${esc(String(s.title).split(" — ").slice(1).join(" — ") || s.title)}</span><span>${esc(s.doc_date || "No date")}</span><span>${esc(s.last_reviewed || "Not recorded")}</span></div>`).join("")}</div></details>`).join("")}
+    </div>
+    ${overdue ? `<p class="footnote">${overdue} document${overdue === 1 ? " has" : "s have"} a review date older than 12 months.</p>` : ""}
+  </div>`;
+}
+
+/* ---------- export ---------- */
+
+function exportCsv(approvedOnly = false) {
+  if (!RUN) return;
+  const source = approvedOnly ? readyItems() : ITEMS;
+  if (approvedOnly && !source.length) return;
+  const head = ["id", "question", "level", "final_answer", "citations", "flags", "ask_whom", "ask_what", "confirmed_by"];
+  const rows = source.map((it) => {
+    const rev = latestReview(it.id);
+    return [it.id, it.text, it.level, approvedOnly ? rev?.final_answer || "" : rev?.final_answer ?? it.draft_answer ?? "", it.citations.map((c) => `${c.doc_id} ${c.section_id}: ${c.quote}`).join(" | "), it.flags.join("; "), it.ask_whom || "", it.ask_what || "", rev ? `${rev.reviewer} (${rev.timestamp})` : rechecks[it.id] ? `${rechecks[it.id].attestation.attested_by} (${rechecks[it.id].attestation.date})` : ""];
+  });
+  const csv = [head, ...rows].map((r) => r.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(",")).join("\r\n");
+  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = approvedOnly ? `evidence-check-approved-${RUN.today}.csv` : RUN.kind === "demo" ? `evidence-check-${RUN.id}-review.csv` : `evidence-check-${RUN.today}-review.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(`Exported ${source.length} ${approvedOnly ? "approved" : "review"} item${source.length === 1 ? "" : "s"} to CSV`);
+}
+
+function exportHtml() {
+  const ready = readyItems();
+  const unreviewed = ITEMS.length - reviewedIds().length;
+  const rejected = ITEMS.filter((it) => latestReview(it.id)?.human_action === "REJECT").length;
+  return `<div class="page export-page">
+    ${pageHead("Export", "Only answers you approved are ready to send to the customer.")}
+    <section class="export-hero"><div class="export-hero-top"><span class="export-icon">${icon("export")}</span><div><span class="eyebrow">Customer-ready file</span><h2>${ready.length} approved answer${ready.length === 1 ? "" : "s"}</h2><p>${unreviewed ? `${unreviewed} question${unreviewed === 1 ? " is" : "s are"} still unreviewed and will not be included.` : "Every question has a recorded decision."}${rejected ? ` ${rejected} rejected item${rejected === 1 ? " is" : "s are"} excluded.` : ""}</p></div></div><button class="btn btn-primary" id="export-approved" type="button"${ready.length ? "" : " disabled"}>${icon("download")}Export approved CSV</button></section>
+    <div class="export-preview"><div class="panel-head"><h2>Ready to send</h2><span>${ready.length} of ${ITEMS.length}</span></div>${ready.length ? ready.map((it) => `<a class="export-row" href="#/review/${encodeURIComponent(it.id)}"><span class="mono">${esc(it.id)}</span><span><strong>${esc(it.text)}</strong><small>${esc(latestReview(it.id)?.final_answer || "")}</small></span><span class="approved-mark">${icon("check")}Approved</span></a>`).join("") : `<div class="export-empty"><span>${icon("inbox")}</span><h3>No approved answers yet</h3><p>Review a question and choose “Approve & next”. It will appear here, ready for the customer.</p><a class="btn btn-quiet" href="#/review">Open review</a></div>`}</div>
+    <details class="audit-export"><summary><span class="alone-chev">${icon("chevron-right")}</span><span>Need the full working file?</span></summary><div><p>Export every verdict, draft, citation, flag, and review decision for internal audit. This file includes unapproved drafts and is not ready to send.</p><button class="btn btn-quiet btn-sm" id="export-all" type="button">${icon("download")}Export full review CSV</button></div></details>
+  </div>`;
+}
+
+function bindExport() {
+  document.getElementById("export-approved")?.addEventListener("click", () => exportCsv(true));
+  document.getElementById("export-all")?.addEventListener("click", () => exportCsv(false));
+}
+
+/* ---------- workspace shell ---------- */
+
+const VIEW_NAMES = { overview: "Overview", review: "Review", people: "People to ask", documents: "Documents", export: "Export", start: "New check" };
+function crumbsHtml(route) {
+  if (route.view === "review" && route.id) return `<a class="crumb-link" href="#/review">Review</a><span class="crumb-sep">/</span><span class="crumb-cur">${esc(route.id)}</span>`;
+  return `<span class="crumb-cur">${VIEW_NAMES[route.view] || "Overview"}</span><span class="crumb-meta">${esc(RUN.name)}</span>`;
+}
+
+function reviewSequence() {
+  const list = filteredItems();
+  return list.length ? list : ITEMS;
+}
+
+function topItemNavHtml(route) {
+  if (route.view !== "review") return "";
+  const list = reviewSequence();
+  const selected = BY_ID[route.id] || BY_ID[state.selectedId] || list[0];
+  const idx = list.findIndex((x) => x.id === selected?.id);
+  if (idx < 0) return "";
+  return `<button class="icon-btn" type="button" data-step="-1" aria-label="Previous question" title="Previous question (K)"${idx > 0 ? "" : " disabled"}>${icon("chevron-left")}</button><span class="item-pos">${idx + 1} of ${list.length}</span><button class="icon-btn" type="button" data-step="1" aria-label="Next question" title="Next question (J)"${idx < list.length - 1 ? "" : " disabled"}>${icon("chevron-right")}</button>`;
+}
+
+function stepItem(dir) {
+  const route = parseRoute();
+  if (route.view !== "review") return;
+  const list = reviewSequence();
+  const selected = BY_ID[route.id] || BY_ID[state.selectedId] || list[0];
+  const idx = list.findIndex((x) => x.id === selected?.id);
+  const target = list[Math.max(0, Math.min(list.length - 1, idx + dir))];
+  if (target && target.id !== selected?.id) {
+    state.selectedId = target.id;
+    location.hash = `#/review/${encodeURIComponent(target.id)}`;
+  }
+}
+
+function availableRuns() {
+  return [DEMO, VENDOR, LIVE].filter(Boolean);
+}
+
+function renderRunCard() {
+  const el = document.getElementById("side-run");
+  if (!el || !RUN) return;
+  el.innerHTML = `<label class="workspace-label" for="run-switcher">Workspace</label><div class="run-select-wrap"><span class="run-avatar" aria-hidden="true">${esc(RUN.kind === "live" ? "Y" : RUN.module === "vendor" ? "V" : "C")}</span><select id="run-switcher" aria-label="Switch workspace">${availableRuns().map((r) => `<option value="${esc(r.id)}"${r.id === RUN.id ? " selected" : ""}>${esc(r.moduleName || "Your documents")} · ${esc(r.kind === "live" ? "Live run" : r.name)}</option>`).join("")}</select>${icon("chevron-right")}</div><div class="run-card-meta"><span>${RUN.kind === "live" ? "Live run" : "Recorded run"}</span><span>${ITEMS.length} questions</span></div>`;
+  document.getElementById("run-switcher")?.addEventListener("change", (e) => {
+    const next = availableRuns().find((r) => r.id === e.target.value);
+    if (!next || next.id === RUN.id) return;
+    activate(next);
+    state.source = next.kind === "live" ? "live" : "demo";
+    location.hash = "#/overview";
+    render();
+  });
+}
+
+function renderChrome(route) {
+  renderRunCard();
+  document.getElementById("crumbs").innerHTML = crumbsHtml(route);
+  const nav = document.getElementById("top-itemnav");
+  nav.innerHTML = topItemNavHtml(route);
+  nav.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => stepItem(Number(b.dataset.step))));
+  const unreviewed = ITEMS.length - reviewedIds().length;
+  const reviewEl = document.getElementById("nav-review");
+  reviewEl.hidden = !unreviewed;
+  reviewEl.textContent = String(unreviewed);
+  const people = peopleGroups().length;
+  const peopleEl = document.getElementById("nav-people");
+  peopleEl.hidden = !people;
+  peopleEl.textContent = String(people);
+  const ready = readyItems().length;
+  const exportEl = document.getElementById("nav-export");
+  exportEl.hidden = !ready;
+  exportEl.textContent = String(ready);
+  document.title = `${route.view === "review" && route.id ? route.id : VIEW_NAMES[route.view] || "Overview"} · Evidence Check`;
 }
 
 /* ---------- router ---------- */
@@ -1084,9 +1166,12 @@ function gapsHtml() {
 function parseRoute() {
   const raw = location.hash.replace(/^#\/?/, "");
   const [view, ...rest] = raw.split("/");
-  if (view === "results") return { view: "results" };
-  if (view === "gaps") return { view: "gaps" };
-  if (view === "item" && rest.length) return { view: "item", id: decodeURIComponent(rest.join("/")) };
+  const id = rest.length ? decodeURIComponent(rest.join("/")) : "";
+  if (view === "overview" || view === "results") return { view: "overview" };
+  if (view === "review") return { view: "review", id };
+  if (view === "item" && id) return { view: "review", id };
+  if (view === "people" || view === "gaps") return { view: "people" };
+  if (view === "documents" || view === "export") return { view };
   return { view: "start" };
 }
 
@@ -1098,7 +1183,7 @@ function updateProgress() {
 }
 
 function updateChrome(route) {
-  const active = route.view === "item" ? "results" : route.view;
+  const active = route.view;
   document.querySelectorAll("[data-nav]").forEach((a) => {
     if (a.dataset.nav === active) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
@@ -1106,38 +1191,76 @@ function updateChrome(route) {
   updateProgress();
 }
 
+function scrollFirstMark() {
+  const list = document.getElementById("src-list");
+  const mark = list?.querySelector("mark");
+  if (!mark) return;
+  const card = mark.closest(".src") || mark;
+  const top = card.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop - 11;
+  if (top > 2) list.scrollTo({ top, behavior: "auto" });
+}
+
+let lastView = "";
 function render() {
   const route = parseRoute();
   const root = document.getElementById("view");
   if (!root || !RUN) return;
-  if (route.view === "results") {
-    root.innerHTML = resultsHtml();
-    bindResults();
-  } else if (route.view === "gaps") {
-    root.innerHTML = gapsHtml();
-  } else if (route.view === "item") {
-    const it = BY_ID[route.id];
-    root.innerHTML = it ? itemHtml(it) : missingHtml(route.id);
-    if (it) bindItem(it);
+  renderChrome(route);
+  if (route.view === "overview") root.innerHTML = overviewHtml();
+  else if (route.view === "review") {
+    root.innerHTML = reviewHtml(route);
+    const list = filteredItems();
+    const it = BY_ID[route.id] || BY_ID[state.selectedId] || list[0];
+    bindReview(it && list.some((x) => x.id === it.id) ? it : null);
+  } else if (route.view === "people") {
+    root.innerHTML = peopleHtml();
+    bindPeople();
+  } else if (route.view === "documents") root.innerHTML = documentsHtml();
+  else if (route.view === "export") {
+    root.innerHTML = exportHtml();
+    bindExport();
   } else {
     root.innerHTML = startHtml();
     bindStart();
   }
-  bindSwitch();
-  root.classList.remove("is-in");
-  void root.offsetWidth;
-  root.classList.add("is-in");
+  bindPageActions();
+  const main = document.getElementById("main");
+  if (main && route.view !== "review") main.scrollTop = 0;
+  if (route.view !== lastView) {
+    root.classList.remove("is-in");
+    void root.offsetWidth;
+    root.classList.add("is-in");
+  }
+  lastView = route.view;
   updateChrome(route);
-  window.scrollTo(0, 0);
+  if (route.view === "review") requestAnimationFrame(scrollFirstMark);
+}
+
+function setMenu(open) {
+  const shell = document.getElementById("shell");
+  const scrim = document.getElementById("side-scrim");
+  if (!shell || !scrim) return;
+  shell.classList.toggle("is-menu", open);
+  if (open) {
+    scrim.hidden = false;
+    requestAnimationFrame(() => scrim.classList.add("is-on"));
+  } else {
+    scrim.classList.remove("is-on");
+    setTimeout(() => { if (!shell.classList.contains("is-menu")) scrim.hidden = true; }, 200);
+  }
 }
 
 async function init() {
-  document.getElementById("export-csv").addEventListener("click", exportCsv);
+  document.getElementById("side-open")?.addEventListener("click", () => setMenu(true));
+  document.getElementById("side-close")?.addEventListener("click", () => setMenu(false));
+  document.getElementById("side-scrim")?.addEventListener("click", () => setMenu(false));
+  document.querySelector(".side-nav")?.addEventListener("click", (e) => { if (e.target.closest("a")) setMenu(false); });
   const root = document.getElementById("view");
   try {
-    const data = await loadDemo();
+    const [data, vendor] = await Promise.all([loadDemo(), loadVendorModule()]);
     DEMO = normalizeDemo(data);
     DEMO.raw = data;
+    VENDOR = vendor;
   } catch (err) {
     root.innerHTML = `<div class="state"><strong>Could not load the demo data.</strong> ${esc(err.message)}. Open this page through a web server (for example <span class="mono">python -m http.server</span>) and reload.</div>`;
     return;
@@ -1145,17 +1268,32 @@ async function init() {
   LIVE = readJson(LIVE_RUN_KEY, null);
   if (LIVE && !Array.isArray(LIVE.items)) LIVE = null;
   let activeId = "";
-  try {
-    activeId = localStorage.getItem(ACTIVE_KEY) || "";
-  } catch {
-    /* ignore */
-  }
-  activate(LIVE && activeId === LIVE.id ? LIVE : DEMO);
+  try { activeId = localStorage.getItem(ACTIVE_KEY) || ""; } catch { /* ignore */ }
+  activate(availableRuns().find((r) => r.id === activeId) || DEMO);
   state.source = RUN.kind === "live" ? "live" : "demo";
   if (!location.hash) history.replaceState(null, "", "#/start");
   window.addEventListener("hashchange", render);
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && parseRoute().view === "item" && !e.target.closest("input, textarea")) location.hash = "#/results";
+    const route = parseRoute();
+    const typing = !!e.target.closest("input, textarea, select, [contenteditable='true']");
+    if (e.key === "Escape") {
+      if (document.getElementById("shell")?.classList.contains("is-menu")) return setMenu(false);
+      if (route.view === "review" && route.id && !typing) location.hash = "#/review";
+      return;
+    }
+    if (typing || e.metaKey || e.ctrlKey || e.altKey || route.view !== "review") return;
+    if (["j", "k", "ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft"].includes(e.key)) {
+      e.preventDefault();
+      stepItem(["j", "ArrowDown", "ArrowRight"].includes(e.key) ? 1 : -1);
+    } else if (e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      const list = filteredItems();
+      const it = BY_ID[route.id] || BY_ID[state.selectedId] || list[0];
+      if (it) doAction("ACCEPT", it);
+    } else if (e.key.toLowerCase() === "e") {
+      e.preventDefault();
+      document.getElementById("final-answer")?.focus();
+    }
   });
   render();
   probeApi();

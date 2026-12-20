@@ -173,7 +173,8 @@ def render_report(results: dict, key: dict) -> str:
     mode_data = results["mode_data"]
     meta = results["meta"]
     lines: list[str] = []
-    lines.append(f"# Benchmark report — {results['generated_at']}")
+    title = "Vendor review benchmark report" if meta.get("module") == "vendor" else "Benchmark report"
+    lines.append(f"# {title} — {results['generated_at']}")
     lines.append("")
     lines.append(
         f"Model: `{meta['model']}` | Today: {meta['today']} | Reasoning effort: {meta['reasoning_effort']} | "
@@ -279,7 +280,7 @@ def render_report(results: dict, key: dict) -> str:
 def run_benchmark(runs: int = 3, modes: tuple[str, ...] | list[str] = ("harness", "baseline"),
                   model: str | None = None, reasoning_effort: str = "high",
                   data_dir: str | Path = DATA, out_dir: str | Path = "runs",
-                  today: date = TODAY, max_cost: float = 1.0) -> tuple[str, dict]:
+                  today: date = TODAY, max_cost: float = 1.0, module: str = "kestrel") -> tuple[str, dict]:
     sections = corpus.load_corpus(data_dir)
     idx = corpus.index(sections)
     items = corpus.load_questionnaire(Path(data_dir) / "questionnaire.json")
@@ -296,10 +297,10 @@ def run_benchmark(runs: int = 3, modes: tuple[str, ...] | list[str] = ("harness"
             salt = f"run{r}"
             if mode == "harness":
                 verdicts = engine.run_all(items, sections, today=today, model=model,
-                                          reasoning_effort=reasoning_effort, cache_salt=salt)
+                                          reasoning_effort=reasoning_effort, cache_salt=salt, module=module)
             elif mode == "baseline":
                 verdicts = engine.run_all_baseline(items, sections, today=today, model=model,
-                                                   reasoning_effort=reasoning_effort, cache_salt=salt)
+                                                   reasoning_effort=reasoning_effort, cache_salt=salt, module=module)
             else:
                 raise ValueError(f"unknown mode {mode!r}")
             usage = _usage_delta(llm.USAGE, run_start)
@@ -311,6 +312,7 @@ def run_benchmark(runs: int = 3, modes: tuple[str, ...] | list[str] = ("harness"
                 "runs": runs,
                 "cache_salt": salt,
                 "reasoning_effort": reasoning_effort,
+                "module": module,
                 "item_count": len(items),
                 "usage": usage,
                 "estimated_cost_usd": round(llm.estimate_cost(usage, model=llm._model(model)), 6),
@@ -341,6 +343,7 @@ def run_benchmark(runs: int = 3, modes: tuple[str, ...] | list[str] = ("harness"
             "today": today.isoformat(),
             "runs": runs,
             "reasoning_effort": reasoning_effort,
+            "module": module,
         },
         "usage": total_usage,
         "cost_usd": llm.estimate_cost(total_usage, model=llm._model(model)),
@@ -365,6 +368,7 @@ def main(argv=None) -> None:
     parser.add_argument("--data", default=str(DATA))
     parser.add_argument("--out-dir", default="runs")
     parser.add_argument("--max-cost", type=float, default=1.0)
+    parser.add_argument("--module", choices=("kestrel", "vendor"), default="kestrel")
     args = parser.parse_args(argv)
     modes = [m.strip() for m in args.modes.split(",") if m.strip()]
     report, _ = run_benchmark(
@@ -375,6 +379,7 @@ def main(argv=None) -> None:
         data_dir=args.data,
         out_dir=args.out_dir,
         max_cost=args.max_cost,
+        module=args.module,
     )
     print(report)
 
