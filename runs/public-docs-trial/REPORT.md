@@ -2,7 +2,7 @@
 
 Date: 2026-12-21. First run of the buyer-side vendor-review module on documents written by real companies instead of the team. Three AI SaaS vendors of different sizes, 20 buyer-side claims, 60 verdicts, every verdict audited by hand against the source text.
 
-**Who audited.** The auditor is an LLM agent (Claude), not a lawyer or a compliance professional. Borderline calls (for example `REVIEW` versus `CANNOT_CLAIM` when a claim is simply not provable from public pages) are judgment calls and are labelled as such.
+**Who audited.** The auditor is an LLM agent running DeepSeek V4.1 Flash, the same model family that produced the verdicts, not a lawyer or a compliance professional. The coordinating agent (Claude) independently re-read the six `ANSWER` verdicts and their quotes against the claims and agrees they are supported; the other 54 verdicts were audited by the DeepSeek agent only. Borderline calls (for example `REVIEW` versus `CANNOT_CLAIM` when a claim is simply not provable from public pages) are judgment calls and are labelled as such.
 
 **What was reviewed.** Public marketing, trust and legal pages only: a DPA, a privacy policy, terms of service, a public sub-processor list, an enterprise privacy page. These are not the confidential evidence a real vendor review uses (SOC 2 report, penetration-test report, security whitepaper, signed DPA, security questionnaire, sub-processor list behind a login). A `CANNOT_CLAIM` in this trial usually means "not provable from the public pages", not "the vendor probably lacks it".
 
