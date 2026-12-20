@@ -118,7 +118,7 @@ Open `http://localhost:8080/app.html?api=http://localhost:8000`, choose "Your do
 **Tests and benchmark.**
 
 ```bash
-python -m pytest -q                                    # 153 tests, no API calls (Node runs the project-file store test)
+python -m pytest -q                                    # 155 tests, no API calls (Node runs the project-file store test)
 python -m src.eval --runs 3 --modes harness,baseline   # 96 API calls, about $0.05, cached in runs/cache
 python -m src.eval --module vendor --data data/vendor --out-dir runs/vendor --runs 3   # vendor module benchmark
 python -m src.export_demo                              # rebuilds web/data/demo.json and web/data/vendor.json from the saved runs
