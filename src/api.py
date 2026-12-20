@@ -10,14 +10,15 @@ import time
 from collections import deque
 from datetime import date, datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from src import corpus, engine, extract, llm
+from src import corpus, engine, extract, llm, xlsx_export
 from src.present import present_item, present_section
 from src.schema import Item, Section
 
@@ -27,6 +28,7 @@ MAX_DOCUMENTS = 120
 MAX_TOTAL_CHARS = 500_000
 MAX_QUESTIONS = 25
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024
+MAX_EXPORT_RESULTS = 300
 RATE_LIMIT = 10
 RATE_WINDOW_SECONDS = 600
 DEFAULT_DAILY_CALL_CAP = 300
@@ -66,6 +68,18 @@ class RecheckRequest(BaseModel):
     customer_context: str | None = None
     attestation: Attestation
     today: date | None = None
+
+
+class ExportResultIn(BaseModel):
+    """One result row posted back with the original questionnaire for filling in."""
+
+    id: str = Field(min_length=1, max_length=200)
+    level: str = Field(default="REVIEW", max_length=40)
+    draft_answer: str | None = Field(default=None, max_length=20_000)
+    citations: list[dict] = Field(default_factory=list, max_length=50)
+    ask_whom: str | None = Field(default=None, max_length=1_000)
+    ask_what: str | None = Field(default=None, max_length=4_000)
+    review: dict | None = None
 
 
 def reset_state() -> None:
@@ -389,7 +403,7 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def _limit_upload_size(request: Request, call_next):
-        if request.url.path.endswith("/files"):
+        if request.url.path.endswith("/files") or request.url.path == "/api/export/xlsx":
             length = request.headers.get("content-length", "")
             if length.isdigit() and int(length) > MAX_UPLOAD_BYTES:
                 return JSONResponse(
@@ -431,6 +445,43 @@ def create_app() -> FastAPI:
         items = await _extract_questions(questionnaire, questions)
         _check_sizes(len(documents), sum(len(s.text) for s in sections), len(items))
         return await run_in_threadpool(_run_check, sections, items, _today(today), customer_context)
+
+    @app.post("/api/export/xlsx")
+    async def export_xlsx(
+        questionnaire: UploadFile = File(...),
+        results: str = Form(...),
+        mode: str = Form("all"),
+    ) -> Response:
+        """Fill the customer's uploaded XLSX/XLSM questionnaire with the posted results.
+
+        Stateless and free: no upload is stored and no model is called. The browser posts the
+        original file back together with the results it already holds.
+        """
+        name, data = await _read_upload(questionnaire, [0])
+        try:
+            parsed = json.loads(results)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=422, detail="results must be valid JSON.") from exc
+        if not isinstance(parsed, list) or len(parsed) > MAX_EXPORT_RESULTS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"results must be a JSON array of at most {MAX_EXPORT_RESULTS} items.",
+            )
+        try:
+            rows = [ExportResultIn.model_validate(row).model_dump() for row in parsed]
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail="Each result needs an id and valid fields.") from exc
+        try:
+            filled = await run_in_threadpool(xlsx_export.build_filled_workbook, name, data, rows, mode)
+        except xlsx_export.ExportError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        ext = Path(name).suffix.lower()
+        media = xlsx_export.XLSM_MEDIA if ext == ".xlsm" else xlsx_export.XLSX_MEDIA
+        download = xlsx_export.filled_filename(name)
+        headers = {
+            "Content-Disposition": f"attachment; filename=\"filled-questionnaire{ext}\"; filename*=UTF-8''{quote(download)}"
+        }
+        return Response(content=filled, media_type=media, headers=headers)
 
     @app.post("/api/recheck")
     def recheck(req: RecheckRequest, request: Request) -> dict:

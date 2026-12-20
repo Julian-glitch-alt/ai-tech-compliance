@@ -370,8 +370,11 @@ def _cell(value) -> str:
     return re.sub(r"\s+", " ", str(value)).strip()
 
 
-def _pick_columns(rows: list[list[str]]) -> tuple[int, int | None, int | None, int]:
-    """Return (question_col, id_col, topic_col, first_data_row)."""
+def _pick_columns(rows: list[list[str]]) -> tuple[int, int | None, int | None, int, int | None]:
+    """Return (question_col, id_col, topic_col, first_data_row, header_row).
+
+    `header_row` is the index of the header row, or None when the sheet has no header.
+    """
     if not rows:
         raise ExtractError("Questionnaire is empty.")
     header_index = None
@@ -388,7 +391,7 @@ def _pick_columns(rows: list[list[str]]) -> tuple[int, int | None, int | None, i
         topic_col = next((col for col, cell in enumerate(header) if cell in _TOPIC_HEADERS), None)
         if question_col is None:
             question_col = _widest_column(rows[header_index + 1 :])
-        return question_col, id_col, topic_col, header_index + 1
+        return question_col, id_col, topic_col, header_index + 1, header_index
 
     # No recognisable header: guess whether row 0 is a header, then take the text-heaviest column.
     first = rows[0]
@@ -404,7 +407,7 @@ def _pick_columns(rows: list[list[str]]) -> tuple[int, int | None, int | None, i
     data_start = 1 if looks_like_header else 0
     if data_start >= len(rows):
         raise ExtractError("Questionnaire has a header row but no questions.")
-    return _widest_column(rows[data_start:]), None, None, data_start
+    return _widest_column(rows[data_start:]), None, None, data_start, (0 if data_start == 1 else None)
 
 
 def _widest_column(rows: list[list[str]]) -> int:
@@ -426,14 +429,22 @@ def _widest_column(rows: list[list[str]]) -> int:
     return best_col
 
 
-def _rows_to_items(rows: list[list[str]]) -> list[Item]:
-    rows = [row for row in rows if any(cell for cell in row)]
-    if len(rows) > MAX_QUESTION_ROWS + 5:
+def _rows_to_items_located(numbered: list[tuple[int | None, list[str]]]) -> tuple[list[Item], dict]:
+    """Build Items and record where each came from.
+
+    `numbered` is [(row number in the sheet or None, cells)]. Returns (items, location) where
+    location has the 1-based question column, the 1-based header row (or None), and a map of
+    item id -> 1-based row number.
+    """
+    numbered = [(number, row) for number, row in numbered if any(cell for cell in row)]
+    if len(numbered) > MAX_QUESTION_ROWS + 5:
         raise ExtractError(f"Questionnaire has too many rows (max {MAX_QUESTION_ROWS}).")
-    question_col, id_col, topic_col, start = _pick_columns(rows)
+    rows = [row for _, row in numbered]
+    question_col, id_col, topic_col, start, header_index = _pick_columns(rows)
     items: list[Item] = []
+    row_by_id: dict[str, int] = {}
     seen_ids: set[str] = set()
-    for row in rows[start : start + MAX_QUESTION_ROWS]:
+    for offset, row in enumerate(rows[start : start + MAX_QUESTION_ROWS]):
         if question_col >= len(row):
             continue
         text = row[question_col]
@@ -449,8 +460,22 @@ def _rows_to_items(rows: list[list[str]]) -> list[Item]:
         seen_ids.add(item_id)
         topic = (row[topic_col] if topic_col is not None and topic_col < len(row) else "") or "general"
         items.append(Item(id=item_id, text=text, topic=topic))
+        number = numbered[start + offset][0]
+        if number is not None:
+            row_by_id[item_id] = number
     if not items:
         raise ExtractError("Questionnaire has no questions.")
+    header_row = numbered[header_index][0] if header_index is not None else None
+    location = {
+        "question_col": question_col + 1,
+        "header_row": header_row,
+        "rows": row_by_id,
+    }
+    return items, location
+
+
+def _rows_to_items(rows: list[list[str]]) -> list[Item]:
+    items, _ = _rows_to_items_located([(None, row) for row in rows])
     return items
 
 
@@ -467,7 +492,8 @@ def _csv_rows(data: bytes) -> list[list[str]]:
     return [[_cell(cell) for cell in row] for row in reader]
 
 
-def _xlsx_rows(data: bytes) -> list[list[str]]:
+def _xlsx_sheet(data: bytes) -> tuple[str, list[tuple[int, list[str]]]]:
+    """Pick the question sheet and return (sheet title, [(1-based row number, cells)])."""
     _check_zip(data, "questionnaire.xlsx")
     try:
         from openpyxl import load_workbook
@@ -478,24 +504,53 @@ def _xlsx_rows(data: bytes) -> list[list[str]]:
     except Exception as exc:
         raise ExtractError("questionnaire: could not read Excel file.") from exc
     try:
-        best: list[list[str]] = []
+        best: tuple[str, list[tuple[int, list[str]]]] | None = None
         for sheet in workbook.worksheets:
-            rows: list[list[str]] = []
+            rows: list[tuple[int, list[str]]] = []
             for index, row in enumerate(sheet.iter_rows(values_only=True)):
                 if index > MAX_QUESTION_ROWS + 5:
                     raise ExtractError(f"Questionnaire has too many rows (max {MAX_QUESTION_ROWS}).")
-                rows.append([_cell(value) for value in row])
-            if any(any(cell for cell in row) for row in rows):
-                best = rows
+                rows.append((index + 1, [_cell(value) for value in row]))
+            if any(any(cell for cell in row) for _, row in rows):
+                best = (sheet.title, rows)
                 # Prefer the first sheet whose header names a question column.
-                header_cells = [_norm_header(cell) for row in rows[:5] for cell in row if cell]
+                header_cells = [_norm_header(cell) for _, row in rows[:5] for cell in row if cell]
                 if any(_is_question_header(cell) for cell in header_cells):
-                    return rows
+                    return best
         if best:
             return best
     finally:
         workbook.close()
     raise ExtractError("Questionnaire is empty.")
+
+
+def _xlsx_rows(data: bytes) -> list[list[str]]:
+    return [row for _, row in _xlsx_sheet(data)[1]]
+
+
+def questionnaire_location_from_bytes(name: str, data: bytes) -> dict:
+    """Locate each question of an XLSX/XLSM questionnaire so results can be written back in.
+
+    Returns {"sheet", "question_col" (1-based), "header_row" (1-based or None),
+    "rows": {item_id: 1-based row number}}. Raises ExtractError on bad input.
+    """
+    clean_name = Path(name or "").name.strip()
+    if not clean_name:
+        raise ExtractError("Questionnaire is missing a file name.")
+    if len(data) > MAX_FILE_BYTES:
+        raise ExtractError(f"{clean_name}: file is larger than {MAX_FILE_BYTES // (1024 * 1024)} MB.")
+    ext = Path(clean_name).suffix.lower()
+    if ext not in {".xlsx", ".xlsm"}:
+        raise ExtractError(f"{clean_name}: filling in a questionnaire needs an XLSX or XLSM file.")
+    try:
+        sheet_title, rows = _xlsx_sheet(data)
+        _, location = _rows_to_items_located(rows)
+    except ExtractError:
+        raise
+    except Exception as exc:
+        raise ExtractError(f"{clean_name}: could not read questionnaire.") from exc
+    location["sheet"] = sheet_title
+    return location
 
 
 def questionnaire_from_bytes(name: str, data: bytes) -> list[Item]:
