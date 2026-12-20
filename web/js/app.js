@@ -22,6 +22,7 @@ import {
   replyHtml,
 } from "./shared.js";
 import * as api from "./api.js";
+import * as store from "./store.js";
 
 const DEMO_REVIEWS_KEY = "evidence-check:reviews:v1";
 const NAME_KEY = "evidence-check:reviewer";
@@ -31,8 +32,11 @@ const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 let DEMO = null; // customer questionnaire module, normalized
 let VENDOR = null; // vendor review module, only when its data file loads
-let LIVE = null; // last live run, normalized (persisted without its files)
-let LIVE_FILES = null; // the File objects behind LIVE, while this tab keeps them
+let LIVE = null; // the active saved project as a run, when one is open
+let LIVE_FILES = null; // the File objects behind a just-finished live run, while this tab keeps them
+let PROJECTS = []; // saved live projects (full records, newest first)
+let LIBRARY = []; // approved-answer library entries
+let TRAIL = []; // review trail of the active live project
 let RUN = null; // active run
 let ITEMS = [];
 let BY_ID = {};
@@ -43,7 +47,7 @@ let running = false;
 let liveAbort = null;
 let xlsxBusy = false;
 const picked = { docs: [], questionnaire: null };
-const state = { filter: "all", reviewed: "all", source: "demo", selectedId: "" };
+const state = { filter: "all", reviewed: "all", source: "demo", selectedId: "", libQuery: "" };
 const API = { base: "", status: "off", model: "" };
 
 /* ---------- storage ---------- */
@@ -79,9 +83,218 @@ function getReviewerName() {
 
 function setReviewerName(name) {
   try {
-    localStorage.setItem(NAME_KEY, name);
+    if (name) localStorage.setItem(NAME_KEY, name);
+    else localStorage.removeItem(NAME_KEY);
   } catch {
     /* ignore */
+  }
+}
+
+function formatDate(value) {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value || "");
+  return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+}
+
+function newId() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/* ---------- saved projects, review trail, approved-answer library ---------- */
+
+const TRAIL_LABELS = {
+  approve: "Approved",
+  edit: "Edited the draft",
+  reject: "Rejected",
+  reopen: "Sent back to review",
+  confirm: "Human confirmation recorded",
+  restore: "Verdict restored",
+};
+
+function addTrail(event) {
+  if (!RUN || RUN.kind !== "live") return null;
+  const e = { id: newId(), at: new Date().toISOString(), by: getReviewerName() || "Unknown", ...event };
+  TRAIL.push(e);
+  return e;
+}
+
+function projectRecord() {
+  return {
+    id: RUN.id,
+    name: RUN.name,
+    createdAt: RUN.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    items: RUN.items,
+    sections: RUN.sections,
+    today: RUN.today,
+    model: RUN.model,
+    docCount: RUN.docCount,
+    docNames: RUN.docNames || [],
+    documentDates: RUN.documentDates || {},
+    customerContext: RUN.customerContext || "",
+    usage: RUN.usage || null,
+    questionnaire: RUN.questionnaire || null,
+    reviews,
+    rechecks,
+    trail: TRAIL,
+  };
+}
+
+function projectRun(p) {
+  return {
+    id: p.id,
+    kind: "live",
+    name: p.name,
+    items: p.items,
+    sections: p.sections,
+    today: p.today,
+    model: p.model,
+    docCount: p.docCount,
+    docNames: p.docNames || [],
+    documentDates: p.documentDates || {},
+    customerContext: p.customerContext || "",
+    usage: p.usage || null,
+    questionnaire: p.questionnaire || null,
+    createdAt: p.createdAt,
+    updatedAt: p.updatedAt,
+  };
+}
+
+/** Write the active project (run, decisions, confirmations, trail) to IndexedDB. */
+async function persistActive() {
+  if (!RUN || RUN.kind !== "live") return;
+  const rec = projectRecord();
+  await store.put("projects", rec);
+  RUN.updatedAt = rec.updatedAt;
+  const i = PROJECTS.findIndex((p) => p.id === rec.id);
+  if (i >= 0) PROJECTS[i] = rec;
+  else PROJECTS.unshift(rec);
+  PROJECTS.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+}
+
+async function createProject(run) {
+  const rec = {
+    id: run.id,
+    name: run.name,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    items: run.items,
+    sections: run.sections,
+    today: run.today,
+    model: run.model,
+    docCount: run.docCount,
+    docNames: run.docNames || [],
+    documentDates: run.documentDates || {},
+    customerContext: run.customerContext || "",
+    usage: run.usage || null,
+    questionnaire: run.questionnaire || null,
+    reviews: {},
+    rechecks: {},
+    trail: [],
+  };
+  await store.put("projects", rec);
+  PROJECTS = [rec, ...PROJECTS.filter((p) => p.id !== rec.id)];
+  return rec;
+}
+
+async function renameProject(id, name) {
+  const p = PROJECTS.find((x) => x.id === id);
+  if (!p) return;
+  p.name = name;
+  p.updatedAt = new Date().toISOString();
+  await store.put("projects", p);
+  if (RUN?.kind === "live" && RUN.id === id) RUN.name = name;
+  // Keep library references in step with the new project name.
+  for (const e of LIBRARY.filter((x) => x.sourceProjectId === id && x.sourceProject !== name)) {
+    e.sourceProject = name;
+    try { await store.put("library", e); } catch (err) { console.warn("Evidence Check: could not update library entry", err); }
+  }
+}
+
+async function deleteProject(id) {
+  await store.del("projects", id);
+  PROJECTS = PROJECTS.filter((p) => p.id !== id);
+  if (RUN?.kind === "live" && RUN.id === id) {
+    LIVE = null;
+    activate(DEMO);
+    state.source = "demo";
+  }
+}
+
+async function libraryUpsertFromApproval(it, entry) {
+  if (RUN.kind !== "live") return;
+  const rec = store.buildLibraryEntry(RUN, it, entry);
+  await store.put("library", rec);
+  const i = LIBRARY.findIndex((e) => e.id === rec.id);
+  if (i >= 0) LIBRARY[i] = rec;
+  else LIBRARY.unshift(rec);
+}
+
+/** Withdraw the library entry that came from a given approval (send back, reject, or edit after approving). */
+async function libraryRemoveForApproval(projectId, itemId, approvalTimestamp) {
+  const approvalId = `${projectId}|${itemId}|${approvalTimestamp}`;
+  const gone = LIBRARY.filter((e) => e.approvalId === approvalId);
+  for (const e of gone) {
+    try { await store.del("library", e.id); } catch (err) { console.warn("Evidence Check: could not remove library entry", err); }
+  }
+  if (gone.length) LIBRARY = LIBRARY.filter((e) => !gone.some((g) => g.id === e.id));
+}
+
+async function loadLocalData() {
+  try {
+    PROJECTS = (await store.all("projects")).filter((p) => p && Array.isArray(p.items) && Array.isArray(p.sections));
+    LIBRARY = (await store.all("library")).filter((e) => e && typeof e.question === "string" && typeof e.answer === "string");
+  } catch (err) {
+    console.warn("Evidence Check: local storage unavailable", err);
+    PROJECTS = [];
+    LIBRARY = [];
+  }
+  PROJECTS.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+  await migrateLegacyLiveRun();
+}
+
+/** Move a live run saved by the previous version (localStorage) into the project store. */
+async function migrateLegacyLiveRun() {
+  const legacy = readJson(LIVE_RUN_KEY, null);
+  if (!legacy || !Array.isArray(legacy.items) || !Array.isArray(legacy.sections)) return;
+  if (PROJECTS.some((p) => p.id === legacy.id)) {
+    try { localStorage.removeItem(LIVE_RUN_KEY); } catch { /* ignore */ }
+    return;
+  }
+  const oldReviews = readJson(`evidence-check:reviews:${legacy.id}`, {});
+  const oldRechecks = readJson(`evidence-check:rechecks:${legacy.id}`, {});
+  const trail = [];
+  Object.entries(oldReviews).forEach(([itemId, list]) =>
+    (Array.isArray(list) ? list : []).forEach((e) =>
+      trail.push({
+        id: newId(),
+        at: e.timestamp || new Date().toISOString(),
+        by: e.reviewer || "Unknown",
+        type: e.human_action === "ACCEPT" ? "approve" : String(e.human_action || "").toLowerCase(),
+        itemId,
+        detail: e.final_answer || (e.human_action === "REJECT" ? "No answer will be sent." : ""),
+        level: e.agent_level || "",
+      })
+    )
+  );
+  trail.sort((a, b) => a.at.localeCompare(b.at));
+  const rec = {
+    ...legacy,
+    name: legacy.name || "Your documents",
+    createdAt: legacy.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    reviews: oldReviews,
+    rechecks: oldRechecks,
+    trail,
+  };
+  try {
+    await store.put("projects", rec);
+    PROJECTS.push(rec);
+    localStorage.removeItem(LIVE_RUN_KEY);
+    localStorage.removeItem(`evidence-check:reviews:${legacy.id}`);
+    localStorage.removeItem(`evidence-check:rechecks:${legacy.id}`);
+  } catch (err) {
+    console.warn("Evidence Check: could not migrate the old live run", err);
   }
 }
 
@@ -141,8 +354,17 @@ async function loadVendorModule() {
 
 function activate(run) {
   RUN = run;
-  reviews = readJson(reviewsKey(run), {});
-  rechecks = readJson(rechecksKey(run), {});
+  if (run.kind === "live") {
+    const p = PROJECTS.find((x) => x.id === run.id);
+    reviews = p && p.reviews && typeof p.reviews === "object" ? p.reviews : {};
+    rechecks = p && p.rechecks && typeof p.rechecks === "object" ? p.rechecks : {};
+    TRAIL = p && Array.isArray(p.trail) ? p.trail : [];
+    LIVE = run;
+  } else {
+    reviews = readJson(reviewsKey(run), {});
+    rechecks = readJson(rechecksKey(run), {});
+    TRAIL = [];
+  }
   ITEMS = run.items.map((it) => rechecks[it.id]?.item || it);
   BY_ID = Object.fromEntries(ITEMS.map((it) => [it.id, it]));
   SECTIONS = new Map(run.sections.map((s) => [`${s.doc_id}|${s.section_id}`, s]));
@@ -248,6 +470,194 @@ async function copyText(text) {
   }
 }
 
+/* ---------- modal, reviewer name, local data ---------- */
+
+/** Small accessible modal. onConfirm may return false to keep it open; any other value resolves it. */
+function openModal({ title, body, confirmLabel = "Save", cancelLabel = "Cancel", danger = false, onConfirm }) {
+  return new Promise((resolve) => {
+    const root = document.getElementById("modal-root");
+    if (!root) return resolve(null);
+    const prevFocus = document.activeElement;
+    root.hidden = false;
+    root.innerHTML = `<div class="modal-backdrop" data-modal-backdrop></div>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <h2 class="modal-title" id="modal-title">${esc(title)}</h2>
+        <div class="modal-body">${body}</div>
+        <div class="form-error" id="modal-error" role="alert" hidden></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-quiet btn-sm" data-modal-cancel>${esc(cancelLabel)}</button>
+          <button type="button" class="btn ${danger ? "btn-danger" : "btn-primary"} btn-sm" data-modal-ok>${esc(confirmLabel)}</button>
+        </div>
+      </div>`;
+    const modal = root.querySelector(".modal");
+    const field = modal.querySelector("input[type=text], textarea");
+    const errEl = modal.querySelector("#modal-error");
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      document.removeEventListener("keydown", onKey, true);
+      root.hidden = true;
+      root.innerHTML = "";
+      if (prevFocus && document.body.contains(prevFocus)) prevFocus.focus?.();
+      resolve(value);
+    };
+    const submit = async () => {
+      errEl.hidden = true;
+      let value;
+      try {
+        value = onConfirm ? await onConfirm(modal) : true;
+      } catch (err) {
+        errEl.hidden = false;
+        errEl.textContent = err.message || "Something went wrong.";
+        return;
+      }
+      if (value === false || value === null || value === undefined) return;
+      finish(value);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        finish(null);
+      } else if (e.key === "Enter" && e.target && e.target.tagName === "INPUT" && !e.isComposing) {
+        e.preventDefault();
+        submit();
+      } else if (e.key === "Tab") {
+        const items = [...modal.querySelectorAll("button, input, textarea")].filter((el) => !el.disabled);
+        if (!items.length) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    root.querySelector("[data-modal-backdrop]").addEventListener("click", () => finish(null));
+    modal.querySelectorAll("[data-modal-cancel]").forEach((el) => el.addEventListener("click", () => finish(null)));
+    modal.querySelector("[data-modal-ok]").addEventListener("click", submit);
+    document.addEventListener("keydown", onKey, true);
+    requestAnimationFrame(() => (field || modal.querySelector("[data-modal-ok]"))?.focus());
+  });
+}
+
+function confirmModal({ title, text, confirmLabel = "Confirm", danger = false }) {
+  return openModal({
+    title,
+    body: `<p class="modal-text">${esc(text)}</p>`,
+    confirmLabel,
+    danger,
+    onConfirm: () => true,
+  }).then((v) => v === true);
+}
+
+function askReviewerName(reason = "") {
+  const has = !!getReviewerName().trim();
+  return openModal({
+    title: has ? "Edit your name" : "Who is reviewing?",
+    body: `<p class="modal-text">${esc(reason || "Your name is recorded on every decision you make and saved in this browser only.")}</p>
+      <label class="field-label" for="modal-name">Your name</label>
+      <input type="text" id="modal-name" maxlength="60" autocomplete="name" placeholder="e.g. An Nguyen" value="${esc(getReviewerName())}">`,
+    confirmLabel: "Save name",
+    onConfirm: (modal) => {
+      const name = modal.querySelector("#modal-name").value.trim();
+      const err = modal.querySelector("#modal-error");
+      if (!name) {
+        err.hidden = false;
+        err.textContent = "Add your name so every decision says who made it.";
+        modal.querySelector("#modal-name").focus();
+        return false;
+      }
+      setReviewerName(name);
+      return name;
+    },
+  });
+}
+
+/** The reviewer's name: typed inline, else stored, else asked once in a modal. Empty string if cancelled. */
+async function requireReviewer() {
+  const inline = document.getElementById("reviewer-name");
+  const typed = inline ? inline.value.trim() : "";
+  if (typed) {
+    setReviewerName(typed);
+    return typed;
+  }
+  const stored = getReviewerName().trim();
+  if (stored) return stored;
+  const name = await askReviewerName("Your name is saved in this browser and recorded on every decision you make.");
+  return name || "";
+}
+
+function syncReviewerUi() {
+  const inline = document.getElementById("reviewer-name");
+  if (inline) inline.value = getReviewerName();
+  renderSideFoot();
+}
+
+function renderSideFoot() {
+  const el = document.getElementById("side-user");
+  if (!el) return;
+  const name = getReviewerName().trim();
+  el.innerHTML = `<span class="side-user-label">Reviewing as</span><button type="button" class="side-user-btn" id="edit-reviewer" title="Change your name">${name ? esc(name) : "Set your name"}${icon("edit")}</button>`;
+  document.getElementById("edit-reviewer")?.addEventListener("click", async () => {
+    const next = await askReviewerName();
+    if (next) {
+      syncReviewerUi();
+      toast(`Reviewing as ${next}`);
+    }
+  });
+}
+
+async function clearAllLocalData() {
+  try { await store.clearAllData(); } catch (err) { console.warn("Evidence Check: could not clear IndexedDB", err); }
+  PROJECTS = [];
+  LIBRARY = [];
+  TRAIL = [];
+  LIVE = null;
+  LIVE_FILES = null;
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith("evidence-check:")) keys.push(k);
+    }
+    keys.forEach((k) => localStorage.removeItem(k));
+  } catch { /* ignore */ }
+}
+
+async function openLocalDataModal() {
+  const nProjects = PROJECTS.length;
+  const nEntries = LIBRARY.length;
+  const name = getReviewerName().trim();
+  const ok = await openModal({
+    title: "Local data",
+    body: `<p class="modal-text">Evidence Check has no accounts and no server storage. Your saved projects, review trail, approved-answer library${name ? `, and reviewer name (“${esc(name)}”)` : ""} live only in this browser on this device.</p>
+      <ul class="modal-list">
+        <li><strong>${nProjects}</strong> saved project${nProjects === 1 ? "" : "s"}</li>
+        <li><strong>${nEntries}</strong> approved library entr${nEntries === 1 ? "y" : "ies"}</li>
+        <li>Demo decisions and the reviewer name kept in this browser</li>
+      </ul>
+      <p class="modal-text">Another browser or device will not see any of it, and clearing browser data removes it. Export the library as JSON from the Approved library page to keep a copy.</p>`,
+    confirmLabel: "Clear all local data",
+    danger: true,
+    onConfirm: async () => {
+      await clearAllLocalData();
+      return true;
+    },
+  });
+  if (ok) {
+    activate(DEMO);
+    state.source = "demo";
+    location.hash = "#/overview";
+    render();
+    toast("Cleared all local data from this browser");
+  }
+}
+
 /* ---------- start view ---------- */
 
 const STAGES = [
@@ -315,14 +725,14 @@ function startHtml() {
 
         <div class="field">
           <label class="field-label" for="customer-context">Who is asking?</label>
-          <textarea id="customer-context" rows="2" placeholder="e.g. EU bank, procurement review">${esc(live ? LIVE?.customerContext || "" : ds.customer_context_default)}</textarea>
+          <textarea id="customer-context" rows="2" placeholder="e.g. EU bank, procurement review">${esc(live ? LIVE?.customerContext || PROJECTS[0]?.customerContext || "" : ds.customer_context_default)}</textarea>
           <p class="hint">Goes into the model prompt so drafts fit the customer. It never changes what code verifies.</p>
         </div>
         <div class="start-actions">
           <button class="btn btn-primary" id="run-btn" type="button">${live ? "Run live check" : "Run check"}</button>
           ${
             live
-              ? `<button class="link" type="button" id="cancel-btn" hidden>Cancel</button>${LIVE ? `<a class="link" href="#/overview" data-open-run="live">Open your last live run</a>` : ""}`
+              ? `<button class="link" type="button" id="cancel-btn" hidden>Cancel</button>${PROJECTS.length ? `<a class="link" href="#/projects">Open a saved project (${PROJECTS.length})</a>` : ""}`
               : `<a class="link" href="#/overview" data-open-run="demo">Skip to the recorded results</a>`
           }
         </div>
@@ -344,7 +754,7 @@ function startHtml() {
         </div>
         <p class="footnote">${
           live
-            ? "Your files go to the live API only for this check. Results stay in this browser."
+            ? "Your files go to the live API only for this check. The check is saved as a project in this browser, without your original files."
             : "This hosted demo replays a run the Python engine recorded against the Kestrel Cloud dataset."
         }</p>
       </aside>
@@ -495,6 +905,14 @@ function showRunError(msg) {
   el.textContent = msg || "";
 }
 
+function defaultProjectName(today) {
+  const fromFile = picked.questionnaire?.name?.replace(/\.[^.]+$/, "").trim();
+  if (fromFile) return fromFile.slice(0, 80);
+  const ctx = (document.getElementById("customer-context")?.value || "").trim();
+  if (ctx) return `${ctx.slice(0, 55)} · ${today}`;
+  return `Documents check · ${today}`;
+}
+
 async function runLive(btn) {
   if (running) return;
   showRunError("");
@@ -551,13 +969,14 @@ async function runLive(btn) {
     await sleep(reduced ? 80 : 350);
     setStepState(steps[2], "done");
     setStepState(steps[3], "done");
-    LIVE = {
+    const today = api.todayIso();
+    const run = {
       id: `live-${Date.now()}`,
       kind: "live",
-      name: "Your documents",
+      name: defaultProjectName(today),
       items: res.items,
       sections: res.sections,
-      today: api.todayIso(),
+      today,
       model: API.model,
       docCount: picked.docs.length,
       docNames: picked.docs.map((d) => d.file.name),
@@ -566,12 +985,24 @@ async function runLive(btn) {
       usage: res.usage,
       questionnaire: qFile ? { name: qFile.name, xlsx: qExt === ".xlsx" || qExt === ".xlsm" } : null,
     };
-    // The original questionnaire stays in this tab only, so it can be filled in and downloaded.
-    LIVE_FILES = { runId: LIVE.id, docs: picked.docs.map((d) => d.file), questionnaire: qFile || null };
-    writeJson(LIVE_RUN_KEY, LIVE);
-    activate(LIVE);
+    // The original files stay in this tab only, so the questionnaire can be filled in and downloaded.
+    LIVE_FILES = { runId: run.id, docs: picked.docs.map((d) => d.file), questionnaire: qFile || null };
+    let saved = false;
+    try {
+      await createProject(run);
+      saved = true;
+    } catch (err) {
+      console.warn("Evidence Check: could not save the project", err);
+    }
+    const rec = PROJECTS.find((p) => p.id === run.id);
+    activate(rec ? projectRun(rec) : run);
     const c = summarize(ITEMS);
-    toast(`Live check complete: ${c.ANSWER} supported, ${c.REVIEW} ${c.REVIEW === 1 ? "needs" : "need"} review, ${c.CANNOT_CLAIM} can't claim`);
+    toast(
+      saved
+        ? `Live check complete and saved as a project: ${c.ANSWER} supported, ${c.REVIEW} ${c.REVIEW === 1 ? "needs" : "need"} review, ${c.CANNOT_CLAIM} can't claim`
+        : `Live check complete: ${c.ANSWER} supported, ${c.REVIEW} ${c.REVIEW === 1 ? "needs" : "need"} review, ${c.CANNOT_CLAIM} can't claim. This browser could not save the project.`,
+      saved
+    );
     location.hash = "#/overview";
   } catch (err) {
     clearTimeout(stageTimer);
@@ -594,7 +1025,7 @@ async function runLive(btn) {
 
 function runMeta() {
   const n = ITEMS.length;
-  const module = RUN.moduleName ? `${RUN.moduleName} · ` : "Live check · ";
+  const module = RUN.moduleName ? `${RUN.moduleName} · ` : "Saved project · ";
   const cost = RUN.usage?.est_cost_usd;
   return `${esc(module)}${esc(RUN.name)} · ${n} question${n === 1 ? "" : "s"} · ${RUN.sections.length} sections · ${esc(shortModel(RUN.model))} · ${esc(RUN.today)}${
     typeof cost === "number" ? ` · $${cost.toFixed(3)}` : ""
@@ -674,7 +1105,7 @@ function overviewHtml() {
       <section class="overview-panel run-panel">
         <div class="panel-head"><h2>This check</h2><span class="run-kind">${RUN.kind === "live" ? "Live run" : "Recorded run"}</span></div>
         <dl class="run-facts">
-          <div><dt>Module</dt><dd>${esc(RUN.moduleName || "Customer questionnaire")}</dd></div>
+          ${RUN.kind === "live" ? `<div><dt>Project</dt><dd>${esc(RUN.name)}</dd></div>` : `<div><dt>Module</dt><dd>${esc(RUN.moduleName || "Customer questionnaire")}</dd></div>`}
           <div><dt>Customer context</dt><dd>${esc(RUN.customerContext || "Not provided")}</dd></div>
           <div><dt>Evidence</dt><dd>${RUN.docCount || new Set(RUN.sections.map((s) => s.doc_id)).size} documents · ${RUN.sections.length} sections</dd></div>
           <div><dt>Checked on</dt><dd>${esc(RUN.today)}</dd></div>
@@ -682,7 +1113,24 @@ function overviewHtml() {
         <a class="text-link" href="#/documents">Inspect source documents ${icon("chevron-right")}</a>
       </section>
     </div>
+    ${RUN.kind === "live" ? activityHtml() : ""}
   </div>`;
+}
+
+function activityHtml() {
+  const list = TRAIL.slice(-6).reverse();
+  return `<section class="overview-panel overview-activity" aria-label="Recent activity">
+    <div class="panel-head"><h2>Recent activity</h2><span>${TRAIL.length} trail event${TRAIL.length === 1 ? "" : "s"} in this project</span></div>
+    ${
+      list.length
+        ? `<ul class="activity-list">${list
+            .map(
+              (e) => `<li><span class="trail-dot t-${esc(e.type)}" aria-hidden="true"></span><div><div class="activity-top"><strong>${esc(TRAIL_LABELS[e.type] || e.type)}</strong><a class="mono" href="#/review/${encodeURIComponent(e.itemId)}">${esc(e.itemId)}</a></div><div class="activity-meta">${esc(e.by || "Unknown")} · ${esc(formatWhen(e.at))}${e.meta ? ` · ${esc(e.meta)}` : ""}</div></div></li>`
+            )
+            .join("")}</ul>`
+        : `<p class="muted small activity-empty">No decisions yet. Approvals, edits, confirmations and restores appear here with who made them and when.</p>`
+    }
+  </section>`;
 }
 
 /* ---------- review inbox ---------- */
@@ -725,8 +1173,56 @@ function historyHtml(id) {
   if (!list.length) return `<p class="muted small">No decisions recorded yet.</p>`;
   return `<ul class="history">${list.map((e) => `<li class="h-${ACTION_CLASS[e.human_action] || "edit"}">
     <div class="h-top"><span class="h-act">${esc(ACTION_LABELS[e.human_action] || e.human_action)}</span><span class="mono muted">${esc(e.reviewer)} · ${esc(formatWhen(e.timestamp))}</span></div>
-    <div class="h-answer">${e.final_answer ? esc(e.final_answer) : "Rejected. No answer will be sent."}</div>
+    <div class="h-answer">${e.final_answer ? esc(e.final_answer) : e.human_action === "REOPEN" ? "Approval withdrawn. Sent back for review." : "Rejected. No answer will be sent."}</div>
   </li>`).join("")}</ul>`;
+}
+
+function clip(text, max) {
+  const s = String(text ?? "");
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+/** The review trail for one item in a saved project: every decision, confirmation and restore, with who and when. */
+function trailHtml(itemId) {
+  const list = TRAIL.filter((e) => e.itemId === itemId).slice().reverse();
+  if (!list.length) return `<p class="muted small">No decisions recorded yet. Every approval, edit, rejection, confirmation and restore will be listed here with who made it and when.</p>`;
+  return `<ol class="trail">${list
+    .map(
+      (e) => `<li class="trail-row">
+        <span class="trail-dot t-${esc(e.type)}" aria-hidden="true"></span>
+        <div class="trail-main">
+          <div class="trail-top"><span class="trail-act">${esc(TRAIL_LABELS[e.type] || e.type)}</span><span class="trail-who">${esc(e.by || "Unknown")} · ${esc(formatWhen(e.at))}</span></div>
+          ${e.meta ? `<div class="trail-meta">${esc(e.meta)}</div>` : ""}
+          ${e.detail ? `<div class="trail-detail">${esc(e.detail)}</div>` : ""}
+        </div>
+      </li>`
+    )
+    .join("")}</ol>`;
+}
+
+/**
+ * Reference card for a previously approved answer that closely matches this question.
+ * Reference only: it never changes or upgrades the verdict this run produced.
+ */
+function libraryRefHtml(it) {
+  if (RUN.kind !== "live") return "";
+  const m = store.findLibraryMatch(it.text, LIBRARY, { excludeProjectId: RUN.id, excludeItemId: it.id });
+  if (!m) return "";
+  const e = m.entry;
+  const stale = store.isOlderThan12Months(e.approvedAt);
+  const different = e.level && e.level !== it.level;
+  const cites = (e.citations || []).slice(0, 3);
+  return `<section class="lib-ref${stale ? " is-stale" : ""}" aria-label="Previously approved answer">
+    <div class="lib-ref-head">
+      <span class="lib-ref-tag">${icon("library")}Previously approved</span>
+      <span class="lib-ref-when">on ${esc(formatDate(e.approvedAt))} by <strong>${esc(e.approvedBy || "Unknown")}</strong></span>
+    </div>
+    ${stale ? `<p class="lib-ref-warn">${icon("clock")}<span>Approved more than 12 months ago. The evidence may have changed; check it again before reusing it.</span></p>` : ""}
+    ${different ? `<p class="lib-ref-warn">${icon("alert")}<span>This run's verdict is different (${esc(VERDICTS[it.level]?.label || it.level)}). Treat the earlier answer as unverified until you review it.</span></p>` : ""}
+    <p class="lib-ref-answer">${esc(e.answer)}</p>
+    ${cites.length ? `<div class="lib-ref-cites">${cites.map((c) => `<div class="lib-ref-cite"><span class="mono">${esc(c.doc_id)} ${esc(c.section_id)}</span><span>“${esc(clip(c.quote, 180))}”</span></div>`).join("")}</div>` : ""}
+    <p class="lib-ref-note">Reference only, from “${esc(e.sourceProject || "a saved project")}”. The verdict above comes from this run's documents and is not changed by the library.</p>
+  </section>`;
 }
 
 function aloneContent(it) {
@@ -788,12 +1284,17 @@ function itemDetailHtml(it) {
       <div class="answer-pane">
         ${recheckBanner(it)}
         <div class="vcard v-${v.cls}"><div class="vcard-body">${verdict(it.level, { meaning: true, meaningText })}</div></div>
+        ${libraryRefHtml(it)}
         <section class="why-block"><h3>Why this verdict</h3><p>${esc(prose)}</p></section>
         <section class="answer-editor" aria-labelledby="reply-label">
           <div class="answer-editor-head"><div><h3 id="reply-label">Draft reply</h3><p>Edit the wording if needed, then approve.</p></div><button type="button" class="reply-copy" data-copy-reply>${icon("copy")}<span>Copy</span></button></div>
           <textarea id="final-answer" rows="8" spellcheck="true" aria-label="Final answer">${esc(rev?.final_answer ?? it.draft_answer ?? "")}</textarea>
           <div class="reviewer-line"><label for="reviewer-name">Reviewer</label><input type="text" id="reviewer-name" placeholder="Your name" value="${esc(getReviewerName())}" autocomplete="name" maxlength="60"><span>Saved in this browser</span></div>
-          <div class="decision-actions"><button class="btn btn-approve" type="button" data-action="ACCEPT">Approve &amp; next <kbd>A</kbd></button><button class="btn btn-quiet" type="button" data-action="EDIT">Save edit</button><button class="btn btn-reject" type="button" data-action="REJECT">Reject</button></div>
+          <div class="decision-actions">${
+            rev?.human_action === "ACCEPT"
+              ? `<button class="btn btn-quiet" type="button" data-action="EDIT">Save edit</button><button class="btn btn-quiet" type="button" data-action="REOPEN">${icon("undo")}Send back to review</button><button class="btn btn-reject" type="button" data-action="REJECT">Reject</button><span class="approved-inline">${icon("check")}Approved by ${esc(rev.reviewer)} · ${esc(formatWhen(rev.timestamp))}</span>`
+              : `<button class="btn btn-approve" type="button" data-action="ACCEPT">Approve &amp; next <kbd>A</kbd></button><button class="btn btn-quiet" type="button" data-action="EDIT">Save edit</button><button class="btn btn-reject" type="button" data-action="REJECT">Reject</button>`
+          }</div>
           <div id="review-flash" aria-live="polite"></div>
         </section>
         ${askHtml(it)}
@@ -803,7 +1304,11 @@ function itemDetailHtml(it) {
           ${it.flags.length ? `<ul class="flags">${it.flags.map((f) => `<li><span class="flag-ico" aria-hidden="true">${icon("alert")}</span><div><div class="flag-top"><span class="flag-name">${esc(FLAGS[f]?.label || f)}</span><code>${esc(f)}</code></div><div class="flag-desc">${esc(FLAGS[f]?.desc || "")}</div></div></li>`).join("")}</ul>` : ""}
           ${aloneContent(it)}
         </div></details>
-        <details class="secondary-details history-details"><summary><span class="alone-chev" aria-hidden="true">${icon("chevron-right")}</span><span>Review history</span><span class="secondary-count">${(reviews[it.id] || []).length}</span></summary><div class="secondary-body" id="review-history">${historyHtml(it.id)}</div></details>
+        ${
+          RUN.kind === "live"
+            ? `<details class="secondary-details history-details trail-details" open><summary><span class="alone-chev" aria-hidden="true">${icon("chevron-right")}</span><span>Review trail</span><span class="secondary-count">${TRAIL.filter((e) => e.itemId === it.id).length}</span></summary><div class="secondary-body" id="review-trail">${trailHtml(it.id)}</div></details>`
+            : `<details class="secondary-details history-details"><summary><span class="alone-chev" aria-hidden="true">${icon("chevron-right")}</span><span>Review history</span><span class="secondary-count">${(reviews[it.id] || []).length}</span></summary><div class="secondary-body" id="review-history">${historyHtml(it.id)}</div></details>`
+        }
       </div>
       ${sourcesHtml(it)}
     </div>
@@ -854,14 +1359,33 @@ function bindReview(it) {
   if (!it) return;
   document.querySelectorAll(".decision-actions [data-action]").forEach((btn) => btn.addEventListener("click", () => doAction(btn.dataset.action, it)));
   const nameInput = document.getElementById("reviewer-name");
-  nameInput?.addEventListener("change", () => setReviewerName(nameInput.value.trim()));
+  nameInput?.addEventListener("change", () => {
+    setReviewerName(nameInput.value.trim());
+    renderSideFoot();
+  });
   document.getElementById("recheck-btn")?.addEventListener("click", () => doRecheck(it));
-  document.getElementById("undo-recheck")?.addEventListener("click", () => {
+  document.getElementById("undo-recheck")?.addEventListener("click", async () => {
+    const reviewer = await requireReviewer();
+    if (!reviewer) return;
+    const rc = rechecks[it.id];
+    const beforeLevel = it.level;
     delete rechecks[it.id];
-    writeJson(rechecksKey(RUN), rechecks);
-    const original = RUN.items.find((x) => x.id === it.id);
+    const original = RUN.items.find((x) => x.id === it.id) || it;
     ITEMS = ITEMS.map((x) => (x.id === it.id ? original : x));
     BY_ID[it.id] = original;
+    if (RUN.kind === "live") {
+      addTrail({
+        type: "restore",
+        itemId: it.id,
+        by: reviewer,
+        detail: `Verdict restored to ${VERDICTS[original.level]?.label || original.level} (was ${VERDICTS[beforeLevel]?.label || beforeLevel}).`,
+        level: original.level,
+        meta: rc?.attestation ? `Confirmation from ${rc.attestation.attested_by} on ${rc.attestation.date} withdrawn` : "",
+      });
+      try { await persistActive(); } catch (err) { console.warn("Evidence Check: save failed", err); }
+    } else {
+      writeJson(rechecksKey(RUN), rechecks);
+    }
     toast(`Restored the original verdict for ${it.id}`);
     render();
   });
@@ -888,6 +1412,8 @@ async function doRecheck(it) {
   if (!text) return showErr("Paste what they confirmed.");
   if (!by) return showErr("Add who confirmed it. A confirmation without a name can't be relied on.");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return showErr("Add the date they confirmed it.");
+  const reviewer = await requireReviewer();
+  if (!reviewer) return;
   const btn = document.getElementById("recheck-btn");
   const original = RUN.items.find((x) => x.id === it.id) || it;
   const question = { id: original.id, text: original.text, topic: original.topic };
@@ -912,7 +1438,19 @@ async function doRecheck(it) {
     }
     const updated = { ...original, ...result };
     rechecks[it.id] = { item: updated, attestation: { text, attested_by: by, date }, before: { level: original.level, reason: original.reason }, at: new Date().toISOString() };
-    writeJson(rechecksKey(RUN), rechecks);
+    if (RUN.kind === "live") {
+      addTrail({
+        type: "confirm",
+        itemId: it.id,
+        by: reviewer,
+        detail: `Confirmed by ${by} on ${date}: “${clip(text, 400)}”`,
+        meta: `Verdict ${VERDICTS[original.level]?.label || original.level} → ${VERDICTS[updated.level]?.label || updated.level}`,
+        level: updated.level,
+      });
+      try { await persistActive(); } catch (err) { console.warn("Evidence Check: save failed", err); }
+    } else {
+      writeJson(rechecksKey(RUN), rechecks);
+    }
     ITEMS = ITEMS.map((x) => (x.id === it.id ? updated : x));
     BY_ID[it.id] = updated;
     running = false;
@@ -926,27 +1464,48 @@ async function doRecheck(it) {
   }
 }
 
-function doAction(action, it) {
-  const nameInput = document.getElementById("reviewer-name");
+async function doAction(action, it) {
+  const reviewer = await requireReviewer();
+  if (!reviewer) return;
+  syncReviewerUi();
   const answerEl = document.getElementById("final-answer");
-  const reviewer = (nameInput.value || "").trim();
-  if (!reviewer) {
-    nameInput.focus();
-    toast("Add your name first. Every review records who decided.", false);
-    return;
-  }
-  setReviewerName(reviewer);
-  const text = (answerEl.value || "").trim();
+  const text = (answerEl?.value || "").trim();
   let final = null;
   if (action === "ACCEPT") final = text || it.draft_answer || null;
   if (action === "EDIT") {
-    if (!text) { answerEl.focus(); toast("Write the final answer, then press Save edit.", false); return; }
+    if (!text) { answerEl?.focus(); toast("Write the final answer, then press Save edit.", false); return; }
     final = text;
   }
   const entry = { item_id: it.id, agent_level: it.level, human_action: action, final_answer: final, reviewer, timestamp: new Date().toISOString() };
+  const priorAccept = [...(reviews[it.id] || [])].reverse().find((e) => e.human_action === "ACCEPT") || null;
   reviews[it.id] = [...(reviews[it.id] || []), entry];
-  writeJson(reviewsKey(RUN), reviews);
-  const messages = { ACCEPT: `Approved ${it.id}. Ready to send.`, EDIT: `Edit saved for ${it.id}. Approve it when ready.`, REJECT: `Rejected ${it.id}. It will not be sent.` };
+
+  if (RUN.kind === "live") {
+    const detail =
+      action === "ACCEPT" || action === "EDIT"
+        ? final || ""
+        : action === "REJECT"
+          ? "No answer will be sent."
+          : "Approval withdrawn. The answer is no longer ready to send.";
+    addTrail({ type: action === "ACCEPT" ? "approve" : action.toLowerCase(), itemId: it.id, by: reviewer, at: entry.timestamp, detail, level: it.level });
+    try {
+      if (action === "ACCEPT") await libraryUpsertFromApproval(it, entry);
+      else if (priorAccept) await libraryRemoveForApproval(RUN.id, it.id, priorAccept.timestamp);
+      await persistActive();
+    } catch (err) {
+      console.warn("Evidence Check: save failed", err);
+      toast("Couldn't save this decision to this browser's storage.", false);
+    }
+  } else {
+    writeJson(reviewsKey(RUN), reviews);
+  }
+
+  const messages = {
+    ACCEPT: `Approved ${it.id}. Ready to send.`,
+    EDIT: `Edit saved for ${it.id}. Approve it when ready.`,
+    REJECT: `Rejected ${it.id}. It will not be sent.`,
+    REOPEN: `Sent ${it.id} back to review. Its approval was withdrawn.`,
+  };
   toast(messages[action]);
   if (action === "ACCEPT") {
     const currentList = filteredItems();
@@ -1057,10 +1616,11 @@ function exportCsv(approvedOnly = false) {
   if (!RUN) return;
   const source = approvedOnly ? readyItems() : ITEMS;
   if (approvedOnly && !source.length) return;
-  const head = ["id", "question", "level", "final_answer", "citations", "flags", "ask_whom", "ask_what", "confirmed_by"];
+  const head = ["id", "question", "level", "final_answer", "citations", "flags", "ask_whom", "ask_what", "confirmed_by", "approved_by", "approved_at"];
   const rows = source.map((it) => {
     const rev = latestReview(it.id);
-    return [it.id, it.text, it.level, approvedOnly ? rev?.final_answer || "" : rev?.final_answer ?? it.draft_answer ?? "", it.citations.map((c) => `${c.doc_id} ${c.section_id}: ${c.quote}`).join(" | "), it.flags.join("; "), it.ask_whom || "", it.ask_what || "", rev ? `${rev.reviewer} (${rev.timestamp})` : rechecks[it.id] ? `${rechecks[it.id].attestation.attested_by} (${rechecks[it.id].attestation.date})` : ""];
+    const approved = rev && rev.human_action === "ACCEPT" ? rev : null;
+    return [it.id, it.text, it.level, approvedOnly ? rev?.final_answer || "" : rev?.final_answer ?? it.draft_answer ?? "", it.citations.map((c) => `${c.doc_id} ${c.section_id}: ${c.quote}`).join(" | "), it.flags.join("; "), it.ask_whom || "", it.ask_what || "", rev ? `${rev.reviewer} (${rev.timestamp})` : rechecks[it.id] ? `${rechecks[it.id].attestation.attested_by} (${rechecks[it.id].attestation.date})` : "", approved ? approved.reviewer : "", approved ? approved.timestamp : ""];
   });
   const csv = [head, ...rows].map((r) => r.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(",")).join("\r\n");
   const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
@@ -1179,11 +1739,299 @@ function bindExport() {
   document.getElementById("export-xlsx-all")?.addEventListener("click", () => exportXlsx("all"));
 }
 
+/* ---------- projects (saved live runs) ---------- */
+
+function projectCounts(p) {
+  const items = (p.items || []).map((it) => p.rechecks?.[it.id]?.item || it);
+  const revs = p.reviews || {};
+  const reviewed = Object.keys(revs).filter((id) => Array.isArray(revs[id]) && revs[id].length).length;
+  const approved = items.filter((it) => {
+    const list = revs[it.id] || [];
+    return list.length && list[list.length - 1].human_action === "ACCEPT";
+  }).length;
+  return { total: items.length, reviewed, approved };
+}
+
+function projectRowHtml(p) {
+  const c = projectCounts(p);
+  const active = RUN?.kind === "live" && RUN.id === p.id;
+  const docs = p.docCount || new Set((p.sections || []).map((s) => s.doc_id)).size;
+  const pct = Math.max(0, Math.min(1, c.total ? c.reviewed / c.total : 0));
+  return `<article class="project-row${active ? " is-active" : ""}" data-project="${esc(p.id)}">
+    <div class="project-main">
+      <div class="project-name-row"><h2 class="project-name">${esc(p.name || "Untitled project")}</h2>${active ? `<span class="project-badge">Open now</span>` : ""}</div>
+      <p class="project-meta">${c.total} question${c.total === 1 ? "" : "s"} · ${docs} document${docs === 1 ? "" : "s"} · ${esc(shortModel(p.model || "") || "model not recorded")} · created ${esc(formatDate(p.createdAt || p.today))} · updated ${esc(formatWhen(p.updatedAt || p.createdAt || p.today))}</p>
+      <div class="project-progress">
+        <span class="project-bar" aria-hidden="true"><span style="transform:scaleX(${pct})"></span></span>
+        <span class="project-progress-text">${c.reviewed} of ${c.total} reviewed · ${c.approved} approved</span>
+      </div>
+    </div>
+    <div class="project-actions">
+      <button class="btn ${active ? "btn-quiet" : "btn-primary"} btn-sm" type="button" data-project-open="${esc(p.id)}">Open</button>
+      <button class="icon-btn" type="button" data-project-rename="${esc(p.id)}" aria-label="Rename ${esc(p.name || "project")}" title="Rename">${icon("edit")}</button>
+      <button class="icon-btn" type="button" data-project-delete="${esc(p.id)}" aria-label="Delete ${esc(p.name || "project")}" title="Delete">${icon("trash")}</button>
+    </div>
+  </article>`;
+}
+
+function projectsHtml() {
+  return `<div class="page projects-page">
+    ${pageHead("Projects", `${PROJECTS.length} saved project${PROJECTS.length === 1 ? "" : "s"} · stored only in this browser`, `<a class="btn btn-primary btn-sm" href="#/start" data-source="live">${icon("plus")}New check</a>`)}
+    <p class="page-lede">Every live check is saved here with its answers, decisions, confirmations and review trail. Reopen one to pick up where you left off, or rename and delete it.</p>
+    <div class="project-list">${
+      PROJECTS.length
+        ? PROJECTS.map(projectRowHtml).join("")
+        : `<div class="state empty-card"><strong>No saved projects yet.</strong><span>Run a live check on your own documents and it is saved here automatically, with your progress. The recorded demos below stay available in the workspace switcher and are never saved as projects.</span><a class="btn btn-quiet btn-sm" href="#/start" data-source="live">Start a live check</a></div>`
+    }</div>
+    <p class="footnote">Projects live in this browser only. Uploaded files are not stored: a project keeps the extracted sections, answers, decisions and trail, so reopening it does not need the original files.</p>
+  </div>`;
+}
+
+function bindProjects() {
+  document.querySelectorAll("[data-project-open]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const p = PROJECTS.find((x) => x.id === b.dataset.projectOpen);
+      if (p) openRun(projectRun(p));
+    })
+  );
+  document.querySelectorAll("[data-project-rename]").forEach((b) => b.addEventListener("click", () => renameProjectModal(b.dataset.projectRename)));
+  document.querySelectorAll("[data-project-delete]").forEach((b) => b.addEventListener("click", () => deleteProjectModal(b.dataset.projectDelete)));
+}
+
+async function renameProjectModal(id) {
+  const p = PROJECTS.find((x) => x.id === id);
+  if (!p) return;
+  const next = await openModal({
+    title: "Rename project",
+    body: `<label class="field-label" for="modal-project-name">Project name</label><input type="text" id="modal-project-name" maxlength="80" value="${esc(p.name || "")}">`,
+    confirmLabel: "Save name",
+    onConfirm: async (modal) => {
+      const name = modal.querySelector("#modal-project-name").value.trim();
+      const err = modal.querySelector("#modal-error");
+      if (!name) {
+        err.hidden = false;
+        err.textContent = "Give the project a name.";
+        return false;
+      }
+      try {
+        await renameProject(id, name);
+      } catch (err2) {
+        err.hidden = false;
+        err.textContent = "Couldn't save the new name in this browser.";
+        return false;
+      }
+      return name;
+    },
+  });
+  if (next) {
+    render();
+    toast(`Renamed to “${next}”`);
+  }
+}
+
+async function deleteProjectModal(id) {
+  const p = PROJECTS.find((x) => x.id === id);
+  if (!p) return;
+  const ok = await confirmModal({
+    title: "Delete project?",
+    text: `“${p.name}” and its answers, decisions, confirmations and review trail will be removed from this browser. Answers already in the approved library are kept. This cannot be undone.`,
+    confirmLabel: "Delete project",
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await deleteProject(id);
+  } catch (err) {
+    toast("Couldn't delete the project from this browser's storage.", false);
+    return;
+  }
+  render();
+  toast(`Deleted “${p.name}”`);
+}
+
+/* ---------- approved-answer library ---------- */
+
+function libSorted() {
+  return LIBRARY.slice().sort((a, b) => String(b.approvedAt || "").localeCompare(String(a.approvedAt || "")));
+}
+
+function libFiltered(query) {
+  const q = String(query || "").trim().toLowerCase();
+  const list = libSorted();
+  if (!q) return list;
+  return list.filter((e) =>
+    [e.question, e.answer, e.approvedBy, e.sourceProject, ...(e.citations || []).map((c) => `${c.doc_id} ${c.section_id} ${c.quote}`)]
+      .join(" ")
+      .toLowerCase()
+      .includes(q)
+  );
+}
+
+function libCardHtml(e) {
+  const stale = store.isOlderThan12Months(e.approvedAt);
+  const cites = e.citations || [];
+  return `<article class="lib-card" data-lib-id="${esc(e.id)}">
+    <div class="lib-card-head">
+      <h2 class="lib-q">${esc(e.question)}</h2>
+      <button type="button" class="icon-btn lib-del" data-lib-del="${esc(e.id)}" aria-label="Delete this library entry" title="Delete">${icon("trash")}</button>
+    </div>
+    <div class="lib-meta">
+      <span>Approved ${esc(formatWhen(e.approvedAt))} by <strong>${esc(e.approvedBy || "Unknown")}</strong></span>
+      <span class="lib-src">${esc(e.sourceProject || "Imported")}</span>
+      ${stale ? `<span class="lib-stale">${icon("clock")}Older than 12 months</span>` : ""}
+      ${e.imported ? `<span class="lib-imported">Imported</span>` : ""}
+    </div>
+    <p class="lib-answer">${esc(e.answer)}</p>
+    ${cites.length ? `<div class="lib-cites">${cites.map((c) => `<div class="lib-cite"><span class="mono">${esc(c.doc_id)} ${esc(c.section_id)}</span><span>“${esc(c.quote)}”</span></div>`).join("")}</div>` : `<p class="muted small">No citations recorded for this entry.</p>`}
+  </article>`;
+}
+
+function libraryHtml() {
+  const stale = LIBRARY.filter((e) => store.isOlderThan12Months(e.approvedAt)).length;
+  return `<div class="page lib-page">
+    ${pageHead(
+      "Approved library",
+      `${LIBRARY.length} approved answer${LIBRARY.length === 1 ? "" : "s"}${stale ? ` · ${stale} older than 12 months` : ""} · saved only in this browser`,
+      `<button class="btn btn-quiet btn-sm" type="button" id="lib-export"${LIBRARY.length ? "" : " disabled"}>${icon("download")}Export JSON</button><label class="btn btn-quiet btn-sm file-btn">${icon("upload")}Import JSON<input type="file" id="lib-import" accept=".json,application/json" class="sr-only"></label>`
+    )}
+    <p class="page-lede">Answers you approved in saved projects. When a new check asks a close match, the earlier answer appears beside the new verdict as a reference. It never overrides the verdict, because the evidence may have changed since.</p>
+    <div class="lib-toolbar">
+      <div class="lib-search-wrap">${icon("search")}<input type="text" id="lib-search" placeholder="Search questions, answers, people, documents" value="${esc(state.libQuery || "")}" autocomplete="off" aria-label="Search the approved library"></div>
+      <span class="lib-count" id="lib-count"></span>
+    </div>
+    <div class="form-error" id="lib-error" role="alert" hidden></div>
+    <div class="lib-list" id="lib-list"></div>
+  </div>`;
+}
+
+function renderLibList() {
+  const listEl = document.getElementById("lib-list");
+  if (!listEl) return;
+  const list = libFiltered(state.libQuery);
+  const count = document.getElementById("lib-count");
+  if (count) count.textContent = `${list.length} of ${LIBRARY.length}`;
+  listEl.innerHTML = list.length
+    ? list.map(libCardHtml).join("")
+    : LIBRARY.length
+      ? `<div class="state empty-card"><strong>No entry matches “${esc(state.libQuery)}”.</strong><span>Try another word or clear the search.</span></div>`
+      : `<div class="state empty-card"><strong>No approved answers yet.</strong><span>Approve a question in a saved live project and it appears here. Approvals made in the recorded demos stay out of the library.</span></div>`;
+  listEl.querySelectorAll("[data-lib-del]").forEach((btn) => btn.addEventListener("click", () => deleteLibraryEntry(btn.dataset.libDel)));
+}
+
+function downloadJson(filename, value) {
+  const blob = new Blob([JSON.stringify(value, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportLibrary() {
+  if (!LIBRARY.length) return;
+  const entries = libSorted().map((e) => ({
+    id: e.id,
+    question: e.question,
+    answer: e.answer,
+    citations: e.citations || [],
+    approvedBy: e.approvedBy || "",
+    approvedAt: e.approvedAt || "",
+    sourceProject: e.sourceProject || "",
+    itemId: e.itemId || "",
+    level: e.level || "",
+  }));
+  downloadJson(`evidence-check-library-${api.todayIso()}.json`, store.libraryExport(entries));
+  toast(`Exported ${entries.length} library entr${entries.length === 1 ? "y" : "ies"}`);
+}
+
+async function importLibraryFile(file, inputEl) {
+  if (!file) return;
+  const showErr = (m) => {
+    const el = document.getElementById("lib-error");
+    if (el) {
+      el.hidden = !m;
+      el.textContent = m || "";
+    }
+  };
+  showErr("");
+  try {
+    if (file.size > 5 * 1024 * 1024) throw new Error("That file is larger than 5 MB, which is more than the library accepts.");
+    const text = await file.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error("That file is not valid JSON.");
+    }
+    const { entries, skipped, errors } = store.validateLibraryImport(data);
+    let added = 0;
+    let updated = 0;
+    for (const entry of entries) {
+      const existing = LIBRARY.find(
+        (e) => e.questionNorm === entry.questionNorm && e.approvedAt === entry.approvedAt && e.approvedBy === entry.approvedBy && (e.sourceProject || "") === entry.sourceProject
+      );
+      const rec = existing ? { ...entry, id: existing.id, importedAt: existing.importedAt || entry.importedAt } : entry;
+      await store.put("library", rec);
+      if (existing) {
+        LIBRARY[LIBRARY.indexOf(existing)] = rec;
+        updated++;
+      } else {
+        LIBRARY.push(rec);
+        added++;
+      }
+    }
+    render();
+    const total = added + updated;
+    toast(`Imported ${total} entr${total === 1 ? "y" : "ies"}${skipped ? ` · ${skipped} skipped` : ""}`, total > 0 || !skipped);
+    if (skipped) showErr(`Skipped ${skipped} invalid entr${skipped === 1 ? "y" : "ies"}${errors.length ? `: ${errors[0]}` : "."}`);
+  } catch (err) {
+    showErr(err.message || "Could not import that file.");
+  } finally {
+    if (inputEl) inputEl.value = "";
+  }
+}
+
+async function deleteLibraryEntry(id) {
+  const e = LIBRARY.find((x) => x.id === id);
+  if (!e) return;
+  const ok = await confirmModal({
+    title: "Delete library entry?",
+    text: `“${e.question}” approved by ${e.approvedBy || "Unknown"} will be removed from the library. Saved projects are not changed.`,
+    confirmLabel: "Delete entry",
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await store.del("library", id);
+  } catch (err) {
+    toast("Couldn't delete the entry from this browser's storage.", false);
+    return;
+  }
+  LIBRARY = LIBRARY.filter((x) => x.id !== id);
+  render();
+  toast("Deleted library entry");
+}
+
+function bindLibrary() {
+  const search = document.getElementById("lib-search");
+  search?.addEventListener("input", () => {
+    state.libQuery = search.value;
+    renderLibList();
+  });
+  document.getElementById("lib-export")?.addEventListener("click", exportLibrary);
+  document.getElementById("lib-import")?.addEventListener("change", (e) => importLibraryFile(e.target.files?.[0], e.target));
+  renderLibList();
+}
+
 /* ---------- workspace shell ---------- */
 
-const VIEW_NAMES = { overview: "Overview", review: "Review", people: "People to ask", documents: "Documents", export: "Export", start: "New check" };
+const VIEW_NAMES = { overview: "Overview", review: "Review", people: "People to ask", documents: "Documents", export: "Export", projects: "Projects", library: "Approved library", start: "New check" };
 function crumbsHtml(route) {
   if (route.view === "review" && route.id) return `<a class="crumb-link" href="#/review">Review</a><span class="crumb-sep">/</span><span class="crumb-cur">${esc(route.id)}</span>`;
+  if (route.view === "projects" || route.view === "library") return `<span class="crumb-cur">${VIEW_NAMES[route.view]}</span>`;
   return `<span class="crumb-cur">${VIEW_NAMES[route.view] || "Overview"}</span><span class="crumb-meta">${esc(RUN.name)}</span>`;
 }
 
@@ -1215,25 +2063,38 @@ function stepItem(dir) {
 }
 
 function availableRuns() {
-  return [DEMO, VENDOR, LIVE].filter(Boolean);
+  return [DEMO, VENDOR, ...PROJECTS.map(projectRun)].filter(Boolean);
+}
+
+function openRun(run) {
+  activate(run);
+  state.source = run.kind === "live" ? "live" : "demo";
+  location.hash = "#/overview";
+  render();
 }
 
 function renderRunCard() {
   const el = document.getElementById("side-run");
   if (!el || !RUN) return;
-  el.innerHTML = `<label class="workspace-label" for="run-switcher">Workspace</label><div class="run-select-wrap"><span class="run-avatar" aria-hidden="true">${esc(RUN.kind === "live" ? "Y" : RUN.module === "vendor" ? "V" : "C")}</span><select id="run-switcher" aria-label="Switch workspace">${availableRuns().map((r) => `<option value="${esc(r.id)}"${r.id === RUN.id ? " selected" : ""}>${esc(r.moduleName || "Your documents")} · ${esc(r.kind === "live" ? "Live run" : r.name)}</option>`).join("")}</select>${icon("chevron-right")}</div><div class="run-card-meta"><span>${RUN.kind === "live" ? "Live run" : "Recorded run"}</span><span>${ITEMS.length} questions</span></div>`;
+  const demos = [DEMO, VENDOR].filter(Boolean);
+  const projects = PROJECTS.map(projectRun);
+  const opt = (r) => `<option value="${esc(r.id)}"${r.id === RUN.id ? " selected" : ""}>${esc(r.kind === "live" ? r.name : `${r.moduleName} · ${r.name}`)}</option>`;
+  const options = [
+    `<optgroup label="Recorded demos">${demos.map(opt).join("")}</optgroup>`,
+    projects.length ? `<optgroup label="Saved projects">${projects.map(opt).join("")}</optgroup>` : "",
+  ].join("");
+  const avatar = RUN.kind === "live" ? (String(RUN.name || "").trim().charAt(0).toUpperCase() || "P") : RUN.module === "vendor" ? "V" : "C";
+  el.innerHTML = `<label class="workspace-label" for="run-switcher">Workspace</label><div class="run-select-wrap"><span class="run-avatar" aria-hidden="true">${esc(avatar)}</span><select id="run-switcher" aria-label="Switch workspace">${options}</select>${icon("chevron-right")}</div><div class="run-card-meta"><span>${RUN.kind === "live" ? "Saved project" : "Recorded run"}</span><span>${ITEMS.length} questions</span></div>`;
   document.getElementById("run-switcher")?.addEventListener("change", (e) => {
     const next = availableRuns().find((r) => r.id === e.target.value);
     if (!next || next.id === RUN.id) return;
-    activate(next);
-    state.source = next.kind === "live" ? "live" : "demo";
-    location.hash = "#/overview";
-    render();
+    openRun(next);
   });
 }
 
 function renderChrome(route) {
   renderRunCard();
+  renderSideFoot();
   document.getElementById("crumbs").innerHTML = crumbsHtml(route);
   const nav = document.getElementById("top-itemnav");
   nav.innerHTML = topItemNavHtml(route);
@@ -1250,6 +2111,16 @@ function renderChrome(route) {
   const exportEl = document.getElementById("nav-export");
   exportEl.hidden = !ready;
   exportEl.textContent = String(ready);
+  const projectsEl = document.getElementById("nav-projects");
+  if (projectsEl) {
+    projectsEl.hidden = !PROJECTS.length;
+    projectsEl.textContent = String(PROJECTS.length);
+  }
+  const libraryEl = document.getElementById("nav-library");
+  if (libraryEl) {
+    libraryEl.hidden = !LIBRARY.length;
+    libraryEl.textContent = String(LIBRARY.length);
+  }
   document.title = `${route.view === "review" && route.id ? route.id : VIEW_NAMES[route.view] || "Overview"} · Evidence Check`;
 }
 
@@ -1263,7 +2134,7 @@ function parseRoute() {
   if (view === "review") return { view: "review", id };
   if (view === "item" && id) return { view: "review", id };
   if (view === "people" || view === "gaps") return { view: "people" };
-  if (view === "documents" || view === "export") return { view };
+  if (view === "documents" || view === "export" || view === "projects" || view === "library") return { view };
   return { view: "start" };
 }
 
@@ -1311,6 +2182,12 @@ function render() {
   else if (route.view === "export") {
     root.innerHTML = exportHtml();
     bindExport();
+  } else if (route.view === "projects") {
+    root.innerHTML = projectsHtml();
+    bindProjects();
+  } else if (route.view === "library") {
+    root.innerHTML = libraryHtml();
+    bindLibrary();
   } else {
     root.innerHTML = startHtml();
     bindStart();
@@ -1346,10 +2223,16 @@ async function init() {
   document.getElementById("side-open")?.addEventListener("click", () => setMenu(true));
   document.getElementById("side-close")?.addEventListener("click", () => setMenu(false));
   document.getElementById("side-scrim")?.addEventListener("click", () => setMenu(false));
-  document.querySelector(".side-nav")?.addEventListener("click", (e) => { if (e.target.closest("a")) setMenu(false); });
+  document.querySelectorAll(".side-nav").forEach((nav) => nav.addEventListener("click", (e) => { if (e.target.closest("a")) setMenu(false); }));
+  document.getElementById("open-local-data")?.addEventListener("click", openLocalDataModal);
+  // Links that pre-select "Your documents" on the New check page.
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest("[data-source]");
+    if (a) state.source = a.dataset.source;
+  });
   const root = document.getElementById("view");
   try {
-    const [data, vendor] = await Promise.all([loadDemo(), loadVendorModule()]);
+    const [data, vendor] = await Promise.all([loadDemo(), loadVendorModule(), loadLocalData()]);
     DEMO = normalizeDemo(data);
     DEMO.raw = data;
     VENDOR = vendor;
@@ -1357,8 +2240,6 @@ async function init() {
     root.innerHTML = `<div class="state"><strong>Could not load the demo data.</strong> ${esc(err.message)}. Open this page through a web server (for example <span class="mono">python -m http.server</span>) and reload.</div>`;
     return;
   }
-  LIVE = readJson(LIVE_RUN_KEY, null);
-  if (LIVE && !Array.isArray(LIVE.items)) LIVE = null;
   let activeId = "";
   try { activeId = localStorage.getItem(ACTIVE_KEY) || ""; } catch { /* ignore */ }
   activate(availableRuns().find((r) => r.id === activeId) || DEMO);
