@@ -68,10 +68,6 @@ export function health() {
   return request("/api/health", { timeout: 5000 });
 }
 
-export function checkFiles(form, signal) {
-  return request("/api/check/files", { method: "POST", body: form, timeout: 240000, signal });
-}
-
 /** Extract documents and questions once (no model call) for a batched run. */
 export function prepare(form, signal) {
   return request("/api/prepare", { method: "POST", body: form, timeout: 180000, signal });
@@ -131,6 +127,7 @@ export function documentsFromSections(sections) {
     });
   return [...docs.entries()].map(([docId, list]) => {
     const date = list.find((s) => s.doc_date)?.doc_date;
+    const reviewed = list.find((s) => s.last_reviewed)?.last_reviewed || date;
     if (!date && list.length === 1) return { name: `${docId}.txt`, text: list[0].text };
     const split = (t) => {
       const i = String(t).indexOf(" — ");
@@ -140,7 +137,7 @@ export function documentsFromSections(sections) {
     const body = list
       .map((s) => `## ${s.section_id.startsWith("§") ? s.section_id : "§" + s.section_id} ${split(s.title)[1] || "Section"}\n${s.text}`)
       .join("\n\n");
-    const front = `---\ndoc_id: ${docId}\ntitle: ${docTitle}\ndate: ${date || todayIso()}\nlast_reviewed: ${date || todayIso()}\n---\n`;
+    const front = `---\ndoc_id: ${docId}\ntitle: ${docTitle}\ndate: ${date || todayIso()}\nlast_reviewed: ${reviewed || todayIso()}\n---\n`;
     return { name: `${docId}.md`, text: front + body };
   });
 }

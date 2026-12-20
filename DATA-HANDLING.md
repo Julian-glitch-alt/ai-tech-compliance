@@ -6,11 +6,12 @@ Written for a security reviewer deciding whether to upload company documents to 
 
 1. **Your browser.** It reads the files you pick and sends them to the Evidence Check API over HTTPS.
 2. **The Evidence Check API** (`src/api.py`, hosted on Modal when deployed):
-   - extracts the text in memory;
-   - picks the relevant sections;
+   - extracts the text in memory (`POST /api/prepare`, no model call);
+   - for a large questionnaire, the browser posts those sections back in batches of up to 25 questions (`POST /api/check/batch`);
+   - picks the relevant sections for each batch;
    - sends each question with those sections to the model;
    - checks every quote against your text;
-   - returns the results.
+   - returns the results. Each request is held in memory only; nothing is stored between batches by the API.
 3. **The model.** DeepSeek V4.1 Flash, an open-weight model, served by Fireworks AI over its chat completions endpoint.
 4. **Back in your browser.** Results, review decisions and saved projects stay in the browser's local storage on your machine.
 
@@ -18,10 +19,11 @@ Written for a security reviewer deciding whether to upload company documents to 
 
 | Place | Stores your documents or results? | Detail |
 |---|---|---|
-| Evidence Check API | No | Files are held in memory for one request only. Live requests run with the disk cache turned off (`disk_cache=False` in `src/api.py`). A test, `test_live_requests_never_use_the_disk_cache` in `tests/test_api.py`, fails if that changes. The disk cache under `runs/cache` is used only by the offline benchmark. Rate-limit counters hold client addresses and timestamps in process memory. They hold no content and are cleared on restart. |
+| Evidence Check API | No | Files are held in memory for one request only. Live requests run with the disk cache turned off (`disk_cache=False` in `src/api.py`). A test, `test_live_requests_never_use_the_disk_cache` in `tests/test_api.py`, fails if that changes. The disk cache under `runs/cache` is used only by the offline benchmark. Rate-limit counters hold client addresses and timestamps in process memory. They hold no content and are cleared on restart. Each batch of a large run is a separate in-memory request; the browser holds the completed results between batches. |
 | Fireworks AI | No, by Fireworks' published policy (see the next section) | Prompts exist only for the length of the request. Prompt caches live in volatile memory. Fireworks keeps metadata such as token counts. |
 | Modal (API host) | Not by this code | This code writes no request bodies to logs. Modal's own platform logs (for example request lines) follow Modal's policies. This document does not cover them. |
 | Your browser | Yes | Saved projects, review decisions and your approved-answer library live in this browser only. Clearing the site's data, or using the app's "clear all local data" control, removes them. Nothing syncs between devices or people. |
+| An exported project file | Yes, wherever you send it | "Export project" downloads a `.evidence-check.json` file that contains your document text (the extracted sections), questions, answers, review decisions, human confirmations and review trail. It is not encrypted and no server is involved: anyone who receives the file can read all of it, so share it only with people who may see those documents. Importing it stores a copy in the importing browser only; approvals that came in the file do not enter that browser's approved-answer library. |
 
 ## Fireworks' published data policy
 
