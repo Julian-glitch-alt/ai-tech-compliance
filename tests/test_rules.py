@@ -119,6 +119,20 @@ def test_r2_no_verified_citations_still_cannot_claim():
     assert out.flags == ["NO_EVIDENCE", "STALE_EVIDENCE"]
 
 
+def test_r2_review_without_evidence_is_not_stale():
+    v = verdict("REVIEW", [], flags=["NO_EVIDENCE"], draft_answer="No document addresses annual testing.")
+    out = apply_rules(v, item("Do you test annually?"), IDX, TODAY)
+    assert out.level == "REVIEW"
+    assert out.flags == ["NO_EVIDENCE"]
+
+
+def test_r2_review_with_stale_citation_raised():
+    v = verdict("REVIEW", [cite("AI-EVAL-2024", "§1", EVAL_QUOTE)])
+    out = apply_rules(v, item("Do you test annually?"), IDX, TODAY)
+    assert out.level == "CANNOT_CLAIM"
+    assert "STALE_EVIDENCE" in out.flags
+
+
 def test_r6_policy_overdue():
     v = verdict("ANSWER", [cite("AI-EVAL-2024", "§1", EVAL_QUOTE)])
     out = apply_rules(v, item("When was the evaluation completed?"), IDX, TODAY)

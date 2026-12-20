@@ -77,15 +77,18 @@ def apply_rules(v: Verdict, item: Item, idx: dict[tuple[str, str], Section], tod
         raise_to("REVIEW", "NO_EVIDENCE", "Code check: no citation was provided, so this needs review.")
 
     # R2: a periodicity claim needs cited evidence dated within the last 12 months.
+    # A model ANSWER with no dated support is raised here; a REVIEW with no evidence
+    # stays REVIEW/NO_EVIDENCE, because absence of evidence is not stale evidence.
     claim_text = f"{item.text} {v.draft_answer or ''}"
     if _PERIODIC.search(claim_text):
         newest = max((s.doc_date for s in sections if s.doc_date), default=None)
         if newest is None:
-            raise_to(
-                "CANNOT_CLAIM",
-                "STALE_EVIDENCE",
-                "Code check: periodicity claim has no verified dated evidence.",
-            )
+            if v.level == "ANSWER":
+                raise_to(
+                    "CANNOT_CLAIM",
+                    "STALE_EVIDENCE",
+                    "Code check: periodicity claim has no verified dated evidence.",
+                )
         elif (today - newest).days > _YEAR:
             raise_to(
                 "CANNOT_CLAIM",
