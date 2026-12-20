@@ -4,7 +4,7 @@ Other tools help you answer security questionnaires faster. This one stops the a
 
 Built for teams that build or buy AI products, where the risky claims are AI claims: "we never train on your data", "our model provider is on the sub-processor list", "data stays in the EU", "our SOC 2 covers the AI feature".
 
-Live demo: <LIVE_URL>
+Live demo: https://evidence-check.ireworks--uildathon.workers.dev (recorded demo plus live checks on your own documents)
 
 ## What you can do today
 
@@ -110,7 +110,7 @@ uvicorn src.api:app --port 8000     # live API; http://localhost:8000/api/health
 python -m http.server -d web 8080   # in a second terminal
 ```
 
-Open `http://localhost:8080/app.html?api=http://localhost:8000`, choose "Your documents", and upload. The `?api=` parameter overrides `API_BASE` from `web/js/config.js` for that browser tab, so nothing needs editing for local testing. To host the API, run `modal deploy modal_app.py` (needs the Modal CLI and a Modal secret named `evidence-check-fireworks` holding `FIREWORKS_API_KEY`; `ALLOWED_ORIGINS` and `DAILY_CALL_CAP` are read from the deploying shell), then set `API_BASE` in `web/js/config.js` to the deployed origin.
+Open `http://localhost:8080/app.html?api=http://localhost:8000`, choose "Your documents", and upload. The `?api=` parameter overrides `API_BASE` from `web/js/config.js` for that browser tab, so nothing needs editing for local testing. To host it: `modal deploy modal_app.py` deploys the API (needs a Modal secret named `evidence-check-fireworks` holding `FIREWORKS_API_KEY`; `DAILY_CALL_CAP` is read from the deploying shell). `npx wrangler deploy` then deploys `wrangler.jsonc`: a Cloudflare Worker that serves `web/` and forwards `/api/*` to the API origin stored in the Worker secret `API_ORIGIN` (`npx wrangler secret put API_ORIGIN`). On HTTPS, `web/js/config.js` uses the site's own origin, so the API host never appears in the page.
 
 **Tests and benchmark.**
 
@@ -150,6 +150,7 @@ src/
   export_demo.py  builds web/data/demo.json for the static site
   api.py          FastAPI live API (/api/check, /api/check/files, /api/recheck, /api/recheck/files, /api/export/xlsx)
 modal_app.py      Modal deployment for the live API
+worker/index.js   Cloudflare Worker: serves web/ and forwards /api/* to the API (wrangler.jsonc)
 data/kestrel/     8 demo documents, IAM config export, prior answers, 16 questions, answer key
   TRAPS.md        Vietnamese summary of the 16 items and their traps
 data/kestrel-large/  Kestrel plus 100 synthetic filler documents (retrieval stress test)
