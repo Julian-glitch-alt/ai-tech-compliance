@@ -31,3 +31,15 @@ def present_section(section: Section) -> dict:
         "doc_date": section.doc_date.isoformat() if section.doc_date else None,
         "source_type": section.source_type,
     }
+
+
+def present_section_full(section: Section) -> dict:
+    """Like present_section, plus the fields a batched run needs to rebuild the corpus.
+
+    The browser holds these sections between batches and posts them back to /api/check/batch,
+    so last_reviewed (used by the policy-overdue rule) and attested_by must survive.
+    """
+    out = present_section(section)
+    out["last_reviewed"] = section.last_reviewed.isoformat() if section.last_reviewed else None
+    out["attested_by"] = section.attested_by
+    return out

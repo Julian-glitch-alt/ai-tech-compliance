@@ -12,6 +12,8 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
+from typing import Literal
+
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
@@ -19,17 +21,22 @@ from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from src import corpus, engine, extract, llm, xlsx_export
-from src.present import present_item, present_section
+from src.present import present_item, present_section, present_section_full
 from src.schema import Item, Section
 
 # Raised after the large-corpus benchmark (data/kestrel-large: 108 documents,
 # ~420k characters, harness safety metrics unchanged with retrieval enabled).
 MAX_DOCUMENTS = 120
 MAX_TOTAL_CHARS = 500_000
+# Questions per model-call batch (one request stays well inside the 300 s function timeout).
 MAX_QUESTIONS = 25
+# Questions in one run: the browser extracts once via /api/prepare and checks in batches of MAX_QUESTIONS.
+MAX_RUN_QUESTIONS = 300
+MAX_SECTIONS = 2_000
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024
 MAX_EXPORT_RESULTS = 300
-RATE_LIMIT = 10
+# A 300-question run is 1 prepare + 12 batches (13 requests); a re-run makes 26. 40 leaves room for rechecks.
+RATE_LIMIT = 40
 RATE_WINDOW_SECONDS = 600
 DEFAULT_DAILY_CALL_CAP = 300
 
@@ -52,6 +59,26 @@ class QuestionIn(BaseModel):
 class CheckRequest(BaseModel):
     documents: list[Document] = Field(min_length=1)
     questions: list[str | QuestionIn] = Field(min_length=1)
+    customer_context: str | None = None
+    today: date | None = None
+
+
+class SectionIn(BaseModel):
+    """A section returned by /api/prepare and posted back with one batch."""
+
+    doc_id: str = Field(min_length=1, max_length=120)
+    section_id: str = Field(min_length=1, max_length=120)
+    title: str = Field(default="", max_length=500)
+    text: str
+    doc_date: date | None = None
+    last_reviewed: date | None = None
+    source_type: Literal["DOC", "CONFIG", "HUMAN_ATTESTATION"] = "DOC"
+    attested_by: str | None = Field(default=None, max_length=200)
+
+
+class BatchCheckRequest(BaseModel):
+    sections: list[SectionIn] = Field(min_length=1)
+    items: list[QuestionIn] = Field(min_length=1)
     customer_context: str | None = None
     today: date | None = None
 
@@ -155,6 +182,36 @@ def _check_limits(documents: list[Document], question_count: int, extra_chars: i
     _check_sizes(len(documents), sum(len(d.text) for d in documents) + extra_chars, question_count)
 
 
+def _check_run_sizes(doc_count: int, total_chars: int, question_count: int) -> None:
+    """Limits for a whole run (POST /api/prepare): up to MAX_RUN_QUESTIONS questions."""
+    if doc_count > MAX_DOCUMENTS:
+        raise HTTPException(status_code=413, detail=f"Too many documents: at most {MAX_DOCUMENTS} per request.")
+    if total_chars > MAX_TOTAL_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Documents too large: at most {MAX_TOTAL_CHARS} characters total per request.",
+        )
+    if question_count > MAX_RUN_QUESTIONS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Too many questions: at most {MAX_RUN_QUESTIONS} per run.",
+        )
+
+
+def _check_section_limits(sections: list[SectionIn], question_count: int) -> None:
+    if len(sections) > MAX_SECTIONS:
+        raise HTTPException(status_code=413, detail=f"Too many sections: at most {MAX_SECTIONS} per request.")
+    if len({s.doc_id for s in sections}) > MAX_DOCUMENTS:
+        raise HTTPException(status_code=413, detail=f"Too many documents: at most {MAX_DOCUMENTS} per request.")
+    if sum(len(s.text) for s in sections) > MAX_TOTAL_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Documents too large: at most {MAX_TOTAL_CHARS} characters total per request.",
+        )
+    if question_count > MAX_QUESTIONS:
+        raise HTTPException(status_code=413, detail=f"Too many questions: at most {MAX_QUESTIONS} per request.")
+
+
 def _sections(documents: list[Document]):
     sections = []
     seen: set[str] = set()
@@ -210,7 +267,8 @@ def _origins() -> list[str]:
     return origins or ["*"]
 
 
-def _run_check(sections: list[Section], items: list[Item], today: date, customer_context: str | None) -> dict:
+def _run_check(sections: list[Section], items: list[Item], today: date, customer_context: str | None,
+               include_sections: bool = True) -> dict:
     _reserve_calls(len(items))
     before = _usage_snapshot()
     try:
@@ -221,11 +279,13 @@ def _run_check(sections: list[Section], items: list[Item], today: date, customer
         delta = _usage_delta(before, _usage_snapshot())
         _settle_calls(len(items), delta["_model_calls"])
     delta.pop("_model_calls")
-    return {
+    out = {
         "items": [present_item(item, v.model_dump(mode="json")) for item, v in zip(items, verdicts)],
-        "sections": [present_section(s) for s in sections],
         "usage": delta,
     }
+    if include_sections:
+        out["sections"] = [present_section(s) for s in sections]
+    return out
 
 
 def _run_recheck(
@@ -406,7 +466,7 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def _limit_upload_size(request: Request, call_next):
-        if request.url.path.endswith("/files") or request.url.path == "/api/export/xlsx":
+        if request.url.path.endswith("/files") or request.url.path in ("/api/export/xlsx", "/api/prepare"):
             length = request.headers.get("content-length", "")
             if length.isdigit() and int(length) > MAX_UPLOAD_BYTES:
                 return JSONResponse(
@@ -448,6 +508,40 @@ def create_app() -> FastAPI:
         items = await _extract_questions(questionnaire, questions)
         _check_sizes(len(documents), sum(len(s.text) for s in sections), len(items))
         return await run_in_threadpool(_run_check, sections, items, _today(today), customer_context)
+
+    @app.post("/api/prepare")
+    async def prepare(
+        request: Request,
+        documents: list[UploadFile] = File(...),
+        questionnaire: UploadFile | None = File(None),
+        questions: str | None = Form(None),
+        document_dates: str | None = Form(None),
+    ) -> dict:
+        """Extract documents and questions once for a run of up to MAX_RUN_QUESTIONS questions.
+
+        No model call, so it does not touch the daily call cap. The browser posts the returned
+        sections back to /api/check/batch with MAX_QUESTIONS items at a time, keeping the
+        questionnaire's own item ids and row positions.
+        """
+        _check_rate(request)
+        overrides = _parse_document_dates(document_dates, [Path(f.filename or "").name for f in documents])
+        sections = await _extract_documents(documents, overrides)
+        items = await _extract_questions(questionnaire, questions)
+        _check_run_sizes(len(documents), sum(len(s.text) for s in sections), len(items))
+        return {
+            "items": [item.model_dump() for item in items],
+            "sections": [present_section_full(s) for s in sections],
+            "max_batch": MAX_QUESTIONS,
+        }
+
+    @app.post("/api/check/batch")
+    def check_batch(req: BatchCheckRequest, request: Request) -> dict:
+        """Check one batch (at most MAX_QUESTIONS items) against sections from /api/prepare."""
+        _check_rate(request)
+        _check_section_limits(req.sections, len(req.items))
+        sections = [Section(**s.model_dump()) for s in req.sections]
+        items = _items(req.items)
+        return _run_check(sections, items, _today(req.today), req.customer_context, include_sections=False)
 
     @app.post("/api/export/xlsx")
     async def export_xlsx(

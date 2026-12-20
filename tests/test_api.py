@@ -156,7 +156,7 @@ def test_rate_limit_returns_429(client, monkeypatch):
         "today": "2026-12-20",
     }
     headers = {"x-forwarded-for": "10.0.0.99"}
-    for _ in range(10):
+    for _ in range(api.RATE_LIMIT):
         assert client.post("/api/check", json=payload, headers=headers).status_code == 200
     r = client.post("/api/check", json=payload, headers=headers)
     assert r.status_code == 429

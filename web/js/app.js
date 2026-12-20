@@ -45,7 +45,10 @@ let reviews = {};
 let rechecks = {};
 let running = false;
 let liveAbort = null;
+let liveJob = null; // a batched live run in progress, or one that stopped early and can be retried
 let xlsxBusy = false;
+const BATCH_SIZE = 25;
+const MAX_RUN_QUESTIONS = 300;
 const picked = { docs: [], questionnaire: null };
 const state = { filter: "all", reviewed: "all", source: "demo", selectedId: "", libQuery: "" };
 const API = { base: "", status: "off", model: "" };
@@ -137,6 +140,7 @@ function projectRecord() {
     reviews,
     rechecks,
     trail: TRAIL,
+    imported: RUN.imported || null,
   };
 }
 
@@ -157,6 +161,7 @@ function projectRun(p) {
     questionnaire: p.questionnaire || null,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
+    imported: p.imported || null,
   };
 }
 
@@ -719,7 +724,7 @@ function startHtml() {
               <span class="muted small" id="q-name">or type them below, one per line</span>
             </div>
             <textarea id="q-text" rows="4" placeholder="Is customer data encrypted at rest?&#10;Do you red-team your AI features?"></textarea>
-            <p class="hint" id="q-count">Up to 25 questions per run.</p>
+            <p class="hint" id="q-count">Up to ${MAX_RUN_QUESTIONS} questions per run, checked in batches of ${BATCH_SIZE}.</p>
           </div>
         </div>
 
@@ -732,9 +737,13 @@ function startHtml() {
           <button class="btn btn-primary" id="run-btn" type="button">${live ? "Run live check" : "Run check"}</button>
           ${
             live
-              ? `<button class="link" type="button" id="cancel-btn" hidden>Cancel</button>${PROJECTS.length ? `<a class="link" href="#/projects">Open a saved project (${PROJECTS.length})</a>` : ""}`
+              ? `<button class="btn btn-quiet btn-sm" type="button" id="retry-btn" hidden>Retry</button><button class="link" type="button" id="cancel-btn" hidden>Cancel</button>${PROJECTS.length ? `<a class="link" href="#/projects">Open a saved project (${PROJECTS.length})</a>` : ""}`
               : `<a class="link" href="#/overview" data-open-run="demo">Skip to the recorded results</a>`
           }
+        </div>
+        <div class="run-progress" id="run-progress" hidden>
+          <span class="progress-line" aria-hidden="true"><span id="run-progress-fill"></span></span>
+          <span class="progress-text" id="run-progress-text" role="status" aria-live="polite"></span>
         </div>
         <div class="form-error" id="run-error" role="alert" hidden></div>
       </section>
@@ -869,8 +878,12 @@ function bindStart() {
   const qCount = document.getElementById("q-count");
   qText.addEventListener("input", () => {
     const n = questionLines().length;
-    qCount.textContent = n ? `${n} question${n === 1 ? "" : "s"} typed · up to 25 per run.` : "Up to 25 questions per run.";
+    qCount.textContent = n
+      ? `${n} question${n === 1 ? "" : "s"} typed · up to ${MAX_RUN_QUESTIONS} per run.`
+      : `Up to ${MAX_RUN_QUESTIONS} questions per run, checked in batches of ${BATCH_SIZE}.`;
   });
+  document.getElementById("retry-btn")?.addEventListener("click", () => retryLive());
+  syncJobUi();
 }
 
 async function runDemo(btn) {
@@ -913,6 +926,145 @@ function defaultProjectName(today) {
   return `Documents check · ${today}`;
 }
 
+function setProgress(done, total, { checking = false } = {}) {
+  const box = document.getElementById("run-progress");
+  if (!box) return;
+  box.hidden = false;
+  const text = document.getElementById("run-progress-text");
+  const fill = document.getElementById("run-progress-fill");
+  const shown = checking ? Math.min(total, done + BATCH_SIZE) : done;
+  if (text) text.textContent = checking ? `Checking ${shown} of ${total}` : `Checked ${done} of ${total}`;
+  if (fill) fill.style.transform = `scaleX(${total ? done / total : 0})`;
+}
+
+function addUsage(total, delta) {
+  if (!delta || typeof delta !== "object") return;
+  ["calls", "prompt_tokens", "completion_tokens"].forEach((k) => {
+    total[k] += Number(delta[k]) || 0;
+  });
+  total.est_cost_usd = Math.round((total.est_cost_usd + (Number(delta.est_cost_usd) || 0)) * 1e6) / 1e6;
+}
+
+function syncJobUi() {
+  const retry = document.getElementById("retry-btn");
+  if (!retry) return;
+  const remaining = liveJob ? liveJob.items.length - liveJob.results.length : 0;
+  retry.hidden = running || !liveJob || remaining <= 0;
+  if (!retry.hidden) retry.textContent = `Retry remaining ${remaining} question${remaining === 1 ? "" : "s"}`;
+  if (liveJob && liveJob.results.length && !running) setProgress(liveJob.results.length, liveJob.items.length);
+}
+
+function finishRunUi(btn, btnBase, cancel) {
+  running = false;
+  liveAbort = null;
+  if (btn && document.body.contains(btn)) {
+    btn.disabled = false;
+    btn.textContent = btnBase;
+  }
+  if (cancel) cancel.hidden = true;
+  syncApiUi();
+  syncJobUi();
+}
+
+/** Save the completed prefix of a batched job as one project (first time) or update it (after a retry). */
+async function saveJobProject(job) {
+  const meta = job.meta;
+  const existing = job.savedProjectId ? PROJECTS.find((p) => p.id === job.savedProjectId) : null;
+  let rec;
+  if (existing) {
+    rec = { ...existing, name: meta.name, items: job.results, sections: job.sections, usage: job.usage, updatedAt: new Date().toISOString() };
+    await store.put("projects", rec);
+    const i = PROJECTS.findIndex((p) => p.id === rec.id);
+    if (i >= 0) PROJECTS[i] = rec;
+    else PROJECTS.unshift(rec);
+    PROJECTS.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+  } else {
+    rec = await createProject({
+      id: `live-${Date.now()}`,
+      name: meta.name,
+      items: job.results,
+      sections: job.sections,
+      today: meta.today,
+      model: meta.model,
+      docCount: meta.docCount,
+      docNames: meta.docNames,
+      documentDates: meta.documentDates,
+      customerContext: meta.customerContext,
+      usage: job.usage,
+      questionnaire: meta.questionnaire,
+    });
+  }
+  job.savedProjectId = rec.id;
+  return rec;
+}
+
+/**
+ * Check the remaining questions of a job, BATCH_SIZE at a time. Each finished batch is kept in
+ * job.results, so a failure, a rate limit or Cancel keeps what is done and Retry continues from there.
+ */
+async function continueJob(btn, job, ctrl, steps, btnBase) {
+  const total = job.items.length;
+  try {
+    while (job.results.length < total) {
+      const start = job.results.length;
+      const batch = job.items.slice(start, start + BATCH_SIZE);
+      setProgress(start, total, { checking: true });
+      btn.innerHTML = `<span class="spinner" aria-hidden="true"></span>Checking ${Math.min(total, start + BATCH_SIZE)} of ${total}…`;
+      setStepState(steps[2], "active", `${Math.min(total, start + BATCH_SIZE)} of ${total}`);
+      const res = await api.checkBatch(
+        {
+          sections: job.sections,
+          items: batch,
+          customer_context: job.meta.customerContext || null,
+          today: job.meta.today,
+        },
+        ctrl.signal
+      );
+      if (!res || !Array.isArray(res.items) || res.items.length !== batch.length) {
+        throw new Error(`The live API returned ${res && Array.isArray(res.items) ? res.items.length : 0} results for a batch of ${batch.length}.`);
+      }
+      job.results.push(...res.items);
+      addUsage(job.usage, res.usage);
+      setProgress(job.results.length, total);
+    }
+    const rec = await saveJobProject(job);
+    // The original files stay in this tab only, so the questionnaire can be filled in and downloaded.
+    LIVE_FILES = { runId: rec.id, docs: job.files.docs, questionnaire: job.files.questionnaire };
+    liveJob = null;
+    setStepState(steps[2], "done");
+    setStepState(steps[3], "done");
+    setProgress(total, total);
+    activate(projectRun(rec));
+    const c = summarize(ITEMS);
+    toast(`Live check complete and saved as a project: ${c.ANSWER} supported, ${c.REVIEW} ${c.REVIEW === 1 ? "needs" : "need"} review, ${c.CANNOT_CLAIM} can't claim`);
+    location.hash = "#/overview";
+  } catch (err) {
+    const done = job.results.length;
+    const cancelled = ctrl.signal.aborted;
+    let saved = false;
+    if (done > 0) {
+      try {
+        await saveJobProject(job);
+        saved = true;
+      } catch (e) {
+        console.warn("Evidence Check: could not save the partial project", e);
+      }
+    }
+    steps.forEach((el) => setStepState(el, "waiting"));
+    setProgress(done, total);
+    const base = cancelled
+      ? `Cancelled after ${done} of ${total} question${total === 1 ? "" : "s"}.`
+      : `${err.message} Checked ${done} of ${total}.`;
+    showRunError(
+      saved
+        ? `${base} Completed results are saved as a project. Use Retry to check the remaining ${total - done}.`
+        : done
+          ? `${base} The completed results could not be saved in this browser.`
+          : base
+    );
+  }
+}
+
 async function runLive(btn) {
   if (running) return;
   showRunError("");
@@ -928,7 +1080,7 @@ async function runLive(btn) {
   if (!picked.docs.length) return showRunError("Add at least one document.");
   if (picked.docs.length > 120) return showRunError("At most 120 documents per run.");
   if (!picked.questionnaire && !lines.length) return showRunError("Add a questionnaire file or type at least one question.");
-  if (lines.length > 25) return showRunError("At most 25 questions per run.");
+  if (lines.length > MAX_RUN_QUESTIONS) return showRunError(`At most ${MAX_RUN_QUESTIONS} questions per run.`);
 
   const context = document.getElementById("customer-context").value.trim();
   const dates = Object.fromEntries(picked.docs.filter((d) => d.date).map((d) => [d.file.name, d.date]));
@@ -936,88 +1088,97 @@ async function runLive(btn) {
   const qExt = qFile ? (qFile.name.match(/\.[^.]+$/) || [""])[0].toLowerCase() : "";
   const form = new FormData();
   picked.docs.forEach((d) => form.append("documents", d.file, d.file.name));
-  if (picked.questionnaire) form.append("questionnaire", picked.questionnaire, picked.questionnaire.name);
+  if (qFile) form.append("questionnaire", qFile, qFile.name);
   if (lines.length) form.append("questions", lines.join("\n"));
   if (Object.keys(dates).length) form.append("document_dates", JSON.stringify(dates));
-  if (context) form.append("customer_context", context);
 
+  const today = api.todayIso();
+  const meta = {
+    name: defaultProjectName(today),
+    today,
+    model: API.model,
+    docCount: picked.docs.length,
+    docNames: picked.docs.map((d) => d.file.name),
+    documentDates: dates,
+    customerContext: context,
+    questionnaire: qFile ? { name: qFile.name, xlsx: qExt === ".xlsx" || qExt === ".xlsm" } : null,
+  };
+  const files = { docs: picked.docs.map((d) => d.file), questionnaire: qFile || null };
+
+  liveJob = null;
+  const ctrl = new AbortController();
   running = true;
   syncApiUi();
-  liveAbort = new AbortController();
+  liveAbort = ctrl;
   const cancel = document.getElementById("cancel-btn");
-  cancel.hidden = false;
-  cancel.onclick = () => liveAbort?.abort();
+  if (cancel) {
+    cancel.hidden = false;
+    cancel.onclick = () => ctrl.abort();
+  }
   const steps = [...document.querySelectorAll("#stages .stage")];
-  const started = performance.now();
+  const btnBase = "Run live check";
   btn.disabled = true;
-  const tick = setInterval(() => {
-    const s = Math.round((performance.now() - started) / 1000);
-    btn.innerHTML = `<span class="spinner" aria-hidden="true"></span>Running live check… ${s}s`;
-  }, 500);
-  btn.innerHTML = `<span class="spinner" aria-hidden="true"></span>Running live check…`;
+  btn.innerHTML = `<span class="spinner" aria-hidden="true"></span>Reading documents and questions…`;
   setStepState(steps[0], "active", "Reading");
-  const stageTimer = setTimeout(() => {
-    setStepState(steps[0], "done");
-    setStepState(steps[1], "active", "Drafting");
-  }, 1200);
+  syncJobUi();
 
   try {
-    const res = await api.checkFiles(form, liveAbort.signal);
-    clearTimeout(stageTimer);
-    steps.slice(0, 2).forEach((el) => setStepState(el, "done"));
-    setStepState(steps[2], "active", "Verifying");
-    await sleep(reduced ? 80 : 350);
-    setStepState(steps[2], "done");
-    setStepState(steps[3], "done");
-    const today = api.todayIso();
-    const run = {
-      id: `live-${Date.now()}`,
-      kind: "live",
-      name: defaultProjectName(today),
-      items: res.items,
-      sections: res.sections,
-      today,
-      model: API.model,
-      docCount: picked.docs.length,
-      docNames: picked.docs.map((d) => d.file.name),
-      documentDates: dates,
-      customerContext: context,
-      usage: res.usage,
-      questionnaire: qFile ? { name: qFile.name, xlsx: qExt === ".xlsx" || qExt === ".xlsm" } : null,
+    const prep = await api.prepare(form, ctrl.signal);
+    if (!prep || !Array.isArray(prep.items) || !prep.items.length || !Array.isArray(prep.sections) || !prep.sections.length) {
+      throw new Error("The live API returned no questions or no sections.");
+    }
+    setStepState(steps[0], "done");
+    setStepState(steps[1], "done");
+    liveJob = {
+      items: prep.items,
+      sections: prep.sections,
+      results: [],
+      usage: { calls: 0, prompt_tokens: 0, completion_tokens: 0, est_cost_usd: 0 },
+      meta,
+      files,
+      savedProjectId: null,
     };
-    // The original files stay in this tab only, so the questionnaire can be filled in and downloaded.
-    LIVE_FILES = { runId: run.id, docs: picked.docs.map((d) => d.file), questionnaire: qFile || null };
-    let saved = false;
-    try {
-      await createProject(run);
-      saved = true;
-    } catch (err) {
-      console.warn("Evidence Check: could not save the project", err);
-    }
-    const rec = PROJECTS.find((p) => p.id === run.id);
-    activate(rec ? projectRun(rec) : run);
-    const c = summarize(ITEMS);
-    toast(
-      saved
-        ? `Live check complete and saved as a project: ${c.ANSWER} supported, ${c.REVIEW} ${c.REVIEW === 1 ? "needs" : "need"} review, ${c.CANNOT_CLAIM} can't claim`
-        : `Live check complete: ${c.ANSWER} supported, ${c.REVIEW} ${c.REVIEW === 1 ? "needs" : "need"} review, ${c.CANNOT_CLAIM} can't claim. This browser could not save the project.`,
-      saved
-    );
-    location.hash = "#/overview";
+    setProgress(0, prep.items.length, { checking: true });
+    await continueJob(btn, liveJob, ctrl, steps, btnBase);
   } catch (err) {
-    clearTimeout(stageTimer);
     steps.forEach((el) => setStepState(el, "waiting"));
-    showRunError(err.message);
+    showRunError(
+      ctrl.signal.aborted
+        ? "Cancelled before any question finished. Nothing was saved."
+        : err.message
+    );
   } finally {
-    clearInterval(tick);
-    running = false;
-    liveAbort = null;
-    if (document.body.contains(btn)) {
-      btn.disabled = false;
-      btn.textContent = "Run live check";
-      cancel.hidden = true;
-    }
-    syncApiUi();
+    finishRunUi(btn, btnBase, cancel);
+  }
+}
+
+async function retryLive() {
+  if (running || !liveJob) return;
+  if (API.status !== "up") {
+    showRunError("The live API isn't reachable right now. Completed results are still saved as a project.");
+    return;
+  }
+  showRunError("");
+  const job = liveJob;
+  const btn = document.getElementById("run-btn");
+  const cancel = document.getElementById("cancel-btn");
+  const steps = [...document.querySelectorAll("#stages .stage")];
+  const ctrl = new AbortController();
+  running = true;
+  syncApiUi();
+  liveAbort = ctrl;
+  if (cancel) {
+    cancel.hidden = false;
+    cancel.onclick = () => ctrl.abort();
+  }
+  if (btn) btn.disabled = true;
+  setStepState(steps[0], "done");
+  setStepState(steps[1], "done");
+  syncJobUi();
+  try {
+    await continueJob(btn, job, ctrl, steps, "Run live check");
+  } finally {
+    finishRunUi(btn, "Run live check", cancel);
   }
 }
 
@@ -1051,6 +1212,9 @@ function readyItems() {
 }
 
 function bindPageActions() {
+  document.querySelectorAll("[data-export-project]").forEach((el) =>
+    el.addEventListener("click", () => exportProjectFile(el.dataset.exportProject))
+  );
   document.querySelectorAll("[data-review-filter]").forEach((el) => {
     el.addEventListener("click", () => {
       state.filter = el.dataset.reviewFilter || "all";
@@ -1077,8 +1241,10 @@ function overviewHtml() {
   } else {
     pointer = `<strong>Review is complete.</strong><span>${ready} approved answer${ready === 1 ? " is" : "s are"} ready to send.</span>`;
   }
+  const exportBtn = RUN.kind === "live" ? `<button class="btn btn-quiet btn-sm" type="button" data-export-project="${esc(RUN.id)}" title="Download this project as one file to share with a colleague">${icon("download")}Export project</button>` : "";
   return `<div class="page overview-page">
-    ${pageHead("Overview", runMeta(), `<a class="btn btn-primary" href="#/review${next ? `/${encodeURIComponent(next.id)}` : ""}">${unreviewed ? "Continue review" : "Open review"}${icon("chevron-right")}</a>`)}
+    ${pageHead("Overview", runMeta(), `${exportBtn}<a class="btn btn-primary" href="#/review${next ? `/${encodeURIComponent(next.id)}` : ""}">${unreviewed ? "Continue review" : "Open review"}${icon("chevron-right")}</a>`)}
+    ${importNoticeHtml()}
     <section class="next-step" aria-label="What to do first">
       <span class="next-step-icon" aria-hidden="true">${icon(blocked ? "alert" : "check")}</span>
       <div><span class="eyebrow">What to do first</span><p>${pointer}</p></div>
@@ -1115,6 +1281,17 @@ function overviewHtml() {
     </div>
     ${RUN.kind === "live" ? activityHtml() : ""}
   </div>`;
+}
+
+function importNoticeHtml() {
+  const imp = RUN?.kind === "live" ? RUN.imported : null;
+  if (!imp) return "";
+  return `<section class="import-notice" role="note">
+    <span class="import-notice-ico" aria-hidden="true">${icon("upload")}</span>
+    <div><strong>Imported project</strong>
+      <p>Exported by ${esc(imp.from || "Unknown")} on ${esc(formatWhen(imp.exportedAt))} · imported by ${esc(imp.by || "Unknown")} on ${esc(formatWhen(imp.at))}. Verdicts and quotes were checked again against the sections in the file. Approvals from the file did not enter your approved-answer library.</p>
+    </div>
+  </section>`;
 }
 
 function activityHtml() {
@@ -1759,8 +1936,8 @@ function projectRowHtml(p) {
   const pct = Math.max(0, Math.min(1, c.total ? c.reviewed / c.total : 0));
   return `<article class="project-row${active ? " is-active" : ""}" data-project="${esc(p.id)}">
     <div class="project-main">
-      <div class="project-name-row"><h2 class="project-name">${esc(p.name || "Untitled project")}</h2>${active ? `<span class="project-badge">Open now</span>` : ""}</div>
-      <p class="project-meta">${c.total} question${c.total === 1 ? "" : "s"} · ${docs} document${docs === 1 ? "" : "s"} · ${esc(shortModel(p.model || "") || "model not recorded")} · created ${esc(formatDate(p.createdAt || p.today))} · updated ${esc(formatWhen(p.updatedAt || p.createdAt || p.today))}</p>
+      <div class="project-name-row"><h2 class="project-name">${esc(p.name || "Untitled project")}</h2>${active ? `<span class="project-badge">Open now</span>` : ""}${p.imported ? `<span class="project-badge project-badge-imported">Imported</span>` : ""}</div>
+      <p class="project-meta">${c.total} question${c.total === 1 ? "" : "s"} · ${docs} document${docs === 1 ? "" : "s"} · ${esc(shortModel(p.model || "") || "model not recorded")} · created ${esc(formatDate(p.createdAt || p.today))} · updated ${esc(formatWhen(p.updatedAt || p.createdAt || p.today))}${p.imported ? ` · imported from ${esc(p.imported.from || "Unknown")} on ${esc(formatWhen(p.imported.at))}` : ""}</p>
       <div class="project-progress">
         <span class="project-bar" aria-hidden="true"><span style="transform:scaleX(${pct})"></span></span>
         <span class="project-progress-text">${c.reviewed} of ${c.total} reviewed · ${c.approved} approved</span>
@@ -1768,6 +1945,7 @@ function projectRowHtml(p) {
     </div>
     <div class="project-actions">
       <button class="btn ${active ? "btn-quiet" : "btn-primary"} btn-sm" type="button" data-project-open="${esc(p.id)}">Open</button>
+      <button class="icon-btn" type="button" data-project-export="${esc(p.id)}" aria-label="Export ${esc(p.name || "project")} as a file" title="Export project (includes document text)">${icon("download")}</button>
       <button class="icon-btn" type="button" data-project-rename="${esc(p.id)}" aria-label="Rename ${esc(p.name || "project")}" title="Rename">${icon("edit")}</button>
       <button class="icon-btn" type="button" data-project-delete="${esc(p.id)}" aria-label="Delete ${esc(p.name || "project")}" title="Delete">${icon("trash")}</button>
     </div>
@@ -1776,14 +1954,15 @@ function projectRowHtml(p) {
 
 function projectsHtml() {
   return `<div class="page projects-page">
-    ${pageHead("Projects", `${PROJECTS.length} saved project${PROJECTS.length === 1 ? "" : "s"} · stored only in this browser`, `<a class="btn btn-primary btn-sm" href="#/start" data-source="live">${icon("plus")}New check</a>`)}
-    <p class="page-lede">Every live check is saved here with its answers, decisions, confirmations and review trail. Reopen one to pick up where you left off, or rename and delete it.</p>
+    ${pageHead("Projects", `${PROJECTS.length} saved project${PROJECTS.length === 1 ? "" : "s"} · stored only in this browser`, `<label class="btn btn-quiet btn-sm file-btn">${icon("upload")}Import project<input type="file" id="project-import" accept=".json,application/json" class="sr-only"></label><a class="btn btn-primary btn-sm" href="#/start" data-source="live">${icon("plus")}New check</a>`)}
+    <p class="page-lede">Every live check is saved here with its answers, decisions, confirmations and review trail. Reopen one to pick up where you left off, or rename and delete it. To hand a project to a colleague (for example Legal), export it as a file; they import it in their browser and continue the review with the trail intact.</p>
+    <div class="form-error" id="projects-error" role="alert" hidden></div>
     <div class="project-list">${
       PROJECTS.length
         ? PROJECTS.map(projectRowHtml).join("")
         : `<div class="state empty-card"><strong>No saved projects yet.</strong><span>Run a live check on your own documents and it is saved here automatically, with your progress. The recorded demos below stay available in the workspace switcher and are never saved as projects.</span><a class="btn btn-quiet btn-sm" href="#/start" data-source="live">Start a live check</a></div>`
     }</div>
-    <p class="footnote">Projects live in this browser only. Uploaded files are not stored: a project keeps the extracted sections, answers, decisions and trail, so reopening it does not need the original files.</p>
+    <p class="footnote">Projects live in this browser only. Uploaded files are not stored: a project keeps the extracted sections, answers, decisions and trail, so reopening it does not need the original files. An exported project file contains your document text, answers, decisions and review trail, so share it only with people who may see those documents. Importing a project never adds its approvals to your approved-answer library.</p>
   </div>`;
 }
 
@@ -1796,6 +1975,62 @@ function bindProjects() {
   );
   document.querySelectorAll("[data-project-rename]").forEach((b) => b.addEventListener("click", () => renameProjectModal(b.dataset.projectRename)));
   document.querySelectorAll("[data-project-delete]").forEach((b) => b.addEventListener("click", () => deleteProjectModal(b.dataset.projectDelete)));
+  document.querySelectorAll("[data-project-export]").forEach((b) => b.addEventListener("click", () => exportProjectFile(b.dataset.projectExport)));
+  document.getElementById("project-import")?.addEventListener("change", (e) => importProjectFile(e.target.files?.[0], e.target));
+}
+
+function projectFileName(name) {
+  const base = String(name || "project")
+    .trim()
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-")
+    .replace(/\s+/g, " ")
+    .replace(/^[.\s-]+|[.\s-]+$/g, "")
+    .slice(0, 80);
+  return `${base || "project"}.evidence-check.json`;
+}
+
+/** Download one project as a single file: items, sections, decisions, confirmations and trail. */
+function exportProjectFile(id) {
+  const rec = RUN?.kind === "live" && RUN.id === id ? projectRecord() : PROJECTS.find((p) => p.id === id);
+  if (!rec) return;
+  downloadJson(projectFileName(rec.name), store.projectExport(rec, getReviewerName().trim()));
+  toast("Exported project file. It contains your document text, answers, decisions and trail.");
+}
+
+async function importProjectFile(file, inputEl) {
+  const showErr = (m) => {
+    const el = document.getElementById("projects-error");
+    if (el) {
+      el.hidden = !m;
+      el.textContent = m || "";
+    }
+  };
+  showErr("");
+  try {
+    if (!file) return;
+    if (file.size > store.PROJECT_IMPORT_MAX_BYTES) {
+      throw new Error(`That file is larger than ${store.PROJECT_IMPORT_MAX_BYTES / (1024 * 1024)} MB, which is more than a project file can be.`);
+    }
+    const text = await file.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error("That file is not valid JSON.");
+    }
+    const importer = (await requireReviewer()) || getReviewerName().trim();
+    const { project } = store.validateProjectImport(data, { importedBy: importer || "Unknown" });
+    await store.put("projects", project);
+    PROJECTS = [project, ...PROJECTS.filter((p) => p.id !== project.id)];
+    PROJECTS.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+    render();
+    toast(`Imported “${project.name}” from ${project.imported.from}. Approvals from the file stay out of your approved-answer library.`);
+  } catch (err) {
+    showErr(err.message || "Could not import that project file.");
+    toast("Could not import that project file", false);
+  } finally {
+    if (inputEl) inputEl.value = "";
+  }
 }
 
 async function renameProjectModal(id) {

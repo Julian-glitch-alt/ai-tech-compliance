@@ -72,6 +72,16 @@ export function checkFiles(form, signal) {
   return request("/api/check/files", { method: "POST", body: form, timeout: 240000, signal });
 }
 
+/** Extract documents and questions once (no model call) for a batched run. */
+export function prepare(form, signal) {
+  return request("/api/prepare", { method: "POST", body: form, timeout: 180000, signal });
+}
+
+/** Check one batch of up to 25 questions against the sections returned by prepare. */
+export function checkBatch(payload, signal) {
+  return request("/api/check/batch", { method: "POST", json: payload, timeout: 240000, signal });
+}
+
 export function recheck(payload) {
   return request("/api/recheck", { method: "POST", json: payload, timeout: 120000 });
 }

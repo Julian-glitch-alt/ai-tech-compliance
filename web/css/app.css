@@ -1010,6 +1010,37 @@ body.app .start-actions {
   gap: 10px 18px;
   padding-top: 18px;
 }
+body.app .run-progress {
+  display: grid;
+  gap: 6px;
+  margin-top: 14px;
+}
+body.app .run-progress[hidden] { display: none; }
+body.app .run-progress .progress-line { display: block; }
+body.app .run-progress .progress-text { color: var(--text-2); }
+
+/* imported project notice */
+body.app .import-notice {
+  display: flex;
+  align-items: start;
+  gap: 10px;
+  margin: 0 0 16px;
+  padding: 11px 13px;
+  border: 1px solid var(--accent-line);
+  border-radius: 9px;
+  background: var(--accent-tint);
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+body.app .import-notice-ico { flex: none; display: grid; margin-top: 1px; color: var(--accent); }
+body.app .import-notice strong { display: block; color: var(--text-1); font-weight: 600; }
+body.app .import-notice p { margin-top: 2px; }
+body.app .project-badge-imported {
+  background: var(--warn-tint);
+  color: var(--warn-text, #7a5200);
+}
+body.app .projects-page .form-error { margin: 0 0 12px; }
 
 .start-side {
   display: grid;

@@ -23,7 +23,7 @@ from src.schema import Item, Section
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
 MAX_PDF_PAGES = 200
-MAX_QUESTION_ROWS = 200
+MAX_QUESTION_ROWS = 300
 
 DOCUMENT_EXTS = {".pdf", ".docx", ".md", ".markdown", ".txt", ".json"}
 QUESTIONNAIRE_EXTS = {".xlsx", ".xlsm", ".csv", ".tsv"}
@@ -441,15 +441,20 @@ def _rows_to_items_located(numbered: list[tuple[int | None, list[str]]]) -> tupl
         raise ExtractError(f"Questionnaire has too many rows (max {MAX_QUESTION_ROWS}).")
     rows = [row for _, row in numbered]
     question_col, id_col, topic_col, start, header_index = _pick_columns(rows)
+    # Never drop questions silently: count the rows that actually carry a question first.
+    question_offsets = [
+        offset
+        for offset in range(start, len(rows))
+        if question_col < len(rows[offset]) and rows[offset][question_col]
+    ]
+    if len(question_offsets) > MAX_QUESTION_ROWS:
+        raise ExtractError(f"Questionnaire has too many rows (max {MAX_QUESTION_ROWS}).")
     items: list[Item] = []
     row_by_id: dict[str, int] = {}
     seen_ids: set[str] = set()
-    for offset, row in enumerate(rows[start : start + MAX_QUESTION_ROWS]):
-        if question_col >= len(row):
-            continue
+    for offset in question_offsets:
+        row = rows[offset]
         text = row[question_col]
-        if not text:
-            continue
         n = len(items) + 1
         raw_id = row[id_col] if id_col is not None and id_col < len(row) else ""
         item_id = raw_id or f"Q{n:02d}"
@@ -460,7 +465,7 @@ def _rows_to_items_located(numbered: list[tuple[int | None, list[str]]]) -> tupl
         seen_ids.add(item_id)
         topic = (row[topic_col] if topic_col is not None and topic_col < len(row) else "") or "general"
         items.append(Item(id=item_id, text=text, topic=topic))
-        number = numbered[start + offset][0]
+        number = numbered[offset][0]
         if number is not None:
             row_by_id[item_id] = number
     if not items:
