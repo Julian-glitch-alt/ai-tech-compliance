@@ -74,8 +74,10 @@ def _ask(whom, what) -> str:
 def row_values(result: dict, mode: str) -> tuple[str, str, str, str]:
     """Return (Status, Answer, Evidence, Ask) for one result row.
 
-    A human review always wins over the model verdict: approved or edited rows get the
-    reviewer's final answer, rejected rows get no answer. Without a review, mode 'all'
+    A human review always wins over the model verdict, using the same rule as the CSV
+    export: only an approved (ACCEPT) item is ready to send. Rejected rows get no answer.
+    An edited but not yet approved item keeps its wording as 'Needs review' in the full
+    working file and stays blank in approved-only mode. Without a review, mode 'all'
     writes drafts (with 'Needs review' beside them) and mode 'approved' leaves unreviewed
     answers blank.
     """
@@ -86,9 +88,13 @@ def row_values(result: dict, mode: str) -> tuple[str, str, str, str]:
     review = result.get("review") if isinstance(result.get("review"), dict) else None
     action = (review or {}).get("action")
 
-    if action in ("ACCEPT", "EDIT"):
+    if action == "ACCEPT":
         answer = str(review.get("final_answer") or draft).strip()
         return STATUS_ANSWER, answer, evidence, ""
+    if action == "EDIT":
+        if mode == "approved":
+            return STATUS_REVIEW, "", evidence, "Reviewer: approve the edited answer before sending"
+        return STATUS_REVIEW, str(review.get("final_answer") or draft).strip(), evidence, ask
     if action == "REJECT":
         return STATUS_CANNOT_CLAIM, "", evidence, ask
     if level == "ANSWER":

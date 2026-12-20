@@ -262,22 +262,24 @@ def test_sheet_without_header_row_gets_a_header_added_on_top():
 def test_review_decision_wins_and_approved_mode_leaves_drafts_blank():
     original = make_questionnaire()
     results = [
-        _answer("1", review={"action": "EDIT", "final_answer": "Yes, AES-256 at rest.", "reviewer": "Mai"}),
+        _answer("1", review={"action": "ACCEPT", "final_answer": "Yes, AES-256 at rest.", "reviewer": "Mai"}),
         _answer("2", level="REVIEW", draft_answer="Draft about MFA",
-                review={"action": "ACCEPT", "final_answer": "Yes, all admins use MFA.", "reviewer": "Mai"}),
+                review={"action": "EDIT", "final_answer": "Edited draft about MFA", "reviewer": "Mai"}),
         _answer("3", level="REVIEW", draft_answer="Draft about pen tests"),
         _answer("4", level="ANSWER", draft_answer="No training.",
                 review={"action": "REJECT", "final_answer": None, "reviewer": "Mai"}),
     ]
     all_rows = _load(xlsx_export.build_filled_workbook("q.xlsx", original, results, mode="all"))["Questionnaire"]
     assert all_rows["E3"].value == "Answer" and all_rows["F3"].value == "Yes, AES-256 at rest."
-    assert all_rows["E4"].value == "Answer" and all_rows["F4"].value == "Yes, all admins use MFA."
+    assert all_rows["E4"].value == "Needs review" and all_rows["F4"].value == "Edited draft about MFA"
     assert all_rows["E5"].value == "Needs review" and all_rows["F5"].value == "Draft about pen tests"
     assert all_rows["E6"].value == "Cannot claim" and all_rows["F6"].value is None
 
     approved = _load(xlsx_export.build_filled_workbook("q.xlsx", original, results, mode="approved"))["Questionnaire"]
-    assert approved["F3"].value == "Yes, AES-256 at rest."
-    assert approved["E4"].value == "Answer" and approved["F4"].value == "Yes, all admins use MFA."
+    assert approved["E3"].value == "Answer" and approved["F3"].value == "Yes, AES-256 at rest."
+    # An edit is not an approval: the wording waits for "Approve & next".
+    assert approved["E4"].value == "Needs review" and approved["F4"].value is None
+    assert "approve" in approved["H4"].value.lower()
     assert approved["E5"].value == "Needs review" and approved["F5"].value is None
     assert approved["E6"].value == "Cannot claim" and approved["F6"].value is None
 

@@ -3295,6 +3295,17 @@ body.app .h-top { display: flex; flex-wrap: wrap; justify-content: space-between
 .audit-export[open] summary .alone-chev { transform: rotate(90deg); }
 .audit-export > div { padding: 0 14px 14px 34px; }
 .audit-export p { margin-bottom: 11px; color: var(--text-3); font-size: 12.5px; line-height: 1.5; }
+.export-xlsx { border-color: var(--line-strong); background: var(--surface); }
+.export-xlsx .export-hero-top { align-items: flex-start; }
+.export-xlsx h2 { overflow-wrap: anywhere; }
+.export-xlsx p { max-width: 600px; }
+.export-xlsx.is-off { border-color: var(--line); background: var(--inset); }
+.export-xlsx.is-off h2 { color: var(--text-2); }
+.export-xlsx.is-off p { margin-top: 2px; color: var(--text-3); }
+.export-icon-quiet { background: var(--accent-tint); color: var(--accent); }
+.export-xlsx.is-off .export-icon-quiet { background: var(--bg); color: var(--text-3); }
+.audit-export .export-xlsx-all { margin-left: 8px; }
+.audit-export .export-xlsx-note { margin: 9px 0 0; font-size: 12px; }
 
 @media (max-width: 1350px) {
   .inbox { grid-template-columns: 244px minmax(0, 1fr); }

@@ -41,6 +41,7 @@ let reviews = {};
 let rechecks = {};
 let running = false;
 let liveAbort = null;
+let xlsxBusy = false;
 const picked = { docs: [], questionnaire: null };
 const state = { filter: "all", reviewed: "all", source: "demo", selectedId: "" };
 const API = { base: "", status: "off", model: "" };
@@ -513,6 +514,8 @@ async function runLive(btn) {
 
   const context = document.getElementById("customer-context").value.trim();
   const dates = Object.fromEntries(picked.docs.filter((d) => d.date).map((d) => [d.file.name, d.date]));
+  const qFile = picked.questionnaire;
+  const qExt = qFile ? (qFile.name.match(/\.[^.]+$/) || [""])[0].toLowerCase() : "";
   const form = new FormData();
   picked.docs.forEach((d) => form.append("documents", d.file, d.file.name));
   if (picked.questionnaire) form.append("questionnaire", picked.questionnaire, picked.questionnaire.name);
@@ -561,8 +564,10 @@ async function runLive(btn) {
       documentDates: dates,
       customerContext: context,
       usage: res.usage,
+      questionnaire: qFile ? { name: qFile.name, xlsx: qExt === ".xlsx" || qExt === ".xlsm" } : null,
     };
-    LIVE_FILES = { runId: LIVE.id, docs: picked.docs.map((d) => d.file) };
+    // The original questionnaire stays in this tab only, so it can be filled in and downloaded.
+    LIVE_FILES = { runId: LIVE.id, docs: picked.docs.map((d) => d.file), questionnaire: qFile || null };
     writeJson(LIVE_RUN_KEY, LIVE);
     activate(LIVE);
     const c = summarize(ITEMS);
@@ -1070,21 +1075,108 @@ function exportCsv(approvedOnly = false) {
   toast(`Exported ${source.length} ${approvedOnly ? "approved" : "review"} item${source.length === 1 ? "" : "s"} to CSV`);
 }
 
+/* Filled questionnaire: the customer's own uploaded XLSX, with Status / Answer / Evidence / Ask
+   written in beside the questions. The browser keeps the original file and posts it back with
+   the results, so the API stores nothing. */
+
+function xlsxExportState() {
+  if (!RUN || RUN.kind !== "live") {
+    return { ok: false, reason: "Available on a live run that used an uploaded XLSX questionnaire. The recorded demo exports CSV only." };
+  }
+  const q = RUN.questionnaire;
+  if (!q || !q.name) return { ok: false, reason: "This live run used typed questions, not an uploaded questionnaire, so there is no workbook to fill in." };
+  if (!q.xlsx) return { ok: false, reason: `The uploaded questionnaire (${q.name}) is not an XLSX file. Use the CSV export above.` };
+  if (!LIVE_FILES || LIVE_FILES.runId !== RUN.id || !LIVE_FILES.questionnaire) {
+    return { ok: false, reason: `The original ${q.name} was uploaded in an earlier browser session and is not kept on the server. Upload it again and re-run the check to download it filled in.` };
+  }
+  if (API.status !== "up") return { ok: false, reason: "The live API is not reachable, so the workbook cannot be filled in right now." };
+  return { ok: true, name: q.name, reason: "" };
+}
+
+function exportRows() {
+  return ITEMS.map((it) => {
+    const rev = latestReview(it.id);
+    return {
+      id: it.id,
+      level: it.level,
+      draft_answer: it.draft_answer || "",
+      citations: (it.citations || []).map((c) => ({ doc_id: c.doc_id, section_id: c.section_id, quote: c.quote })),
+      ask_whom: it.ask_whom || "",
+      ask_what: it.ask_what || "",
+      review: rev ? { action: rev.human_action, final_answer: rev.final_answer || "", reviewer: rev.reviewer || "" } : null,
+    };
+  });
+}
+
+function xlsxExportHtml(ready) {
+  const s = xlsxExportState();
+  const title = s.ok ? esc(s.name) : "Filled questionnaire (.xlsx)";
+  const body = s.ok
+    ? `<p>The customer's own workbook with four columns added beside the questions: <strong>Status</strong> (Answer, Needs review, Cannot claim), <strong>Answer</strong>, <strong>Evidence</strong> (document, section and quote) and <strong>Ask</strong> (who to ask). Sheets, styles and other columns stay as the customer sent them; rows the check did not process stay blank. Approved answers are written as Answer; everything else is labelled, never sent as an unapproved claim.</p>`
+    : `<p>${esc(s.reason)}</p>`;
+  const btn = s.ok
+    ? `<button class="btn btn-primary" id="export-xlsx-approved" type="button"${ready.length && !xlsxBusy ? "" : " disabled"}>${icon("download")}Download filled questionnaire (.xlsx)</button>`
+    : "";
+  return `<section class="export-hero export-xlsx${s.ok ? "" : " is-off"}" aria-label="Filled questionnaire">
+    <div class="export-hero-top"><span class="export-icon export-icon-quiet">${icon("documents")}</span><div><span class="eyebrow">Customer's own questionnaire</span><h2>${title}</h2>${body}</div></div>
+    ${btn}
+  </section>`;
+}
+
+async function exportXlsx(mode) {
+  const s = xlsxExportState();
+  if (!s.ok || xlsxBusy) return;
+  const file = LIVE_FILES.questionnaire;
+  const form = new FormData();
+  form.append("questionnaire", file, file.name);
+  form.append("mode", mode);
+  form.append("results", JSON.stringify(exportRows()));
+  xlsxBusy = true;
+  render();
+  try {
+    const blob = await api.exportXlsx(form);
+    const ext = /\.xlsm$/i.test(file.name) ? ".xlsm" : ".xlsx";
+    const download = `${file.name.replace(/\.[^.]+$/, "")} - Evidence Check${ext}`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = download;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`Downloaded ${download}`);
+  } catch (err) {
+    toast(err.message, false);
+  } finally {
+    xlsxBusy = false;
+    if (parseRoute().view === "export") render();
+  }
+}
+
 function exportHtml() {
   const ready = readyItems();
   const unreviewed = ITEMS.length - reviewedIds().length;
   const rejected = ITEMS.filter((it) => latestReview(it.id)?.human_action === "REJECT").length;
+  const xlsx = xlsxExportState();
   return `<div class="page export-page">
     ${pageHead("Export", "Only answers you approved are ready to send to the customer.")}
     <section class="export-hero"><div class="export-hero-top"><span class="export-icon">${icon("export")}</span><div><span class="eyebrow">Customer-ready file</span><h2>${ready.length} approved answer${ready.length === 1 ? "" : "s"}</h2><p>${unreviewed ? `${unreviewed} question${unreviewed === 1 ? " is" : "s are"} still unreviewed and will not be included.` : "Every question has a recorded decision."}${rejected ? ` ${rejected} rejected item${rejected === 1 ? " is" : "s are"} excluded.` : ""}</p></div></div><button class="btn btn-primary" id="export-approved" type="button"${ready.length ? "" : " disabled"}>${icon("download")}Export approved CSV</button></section>
+    ${xlsxExportHtml(ready)}
     <div class="export-preview"><div class="panel-head"><h2>Ready to send</h2><span>${ready.length} of ${ITEMS.length}</span></div>${ready.length ? ready.map((it) => `<a class="export-row" href="#/review/${encodeURIComponent(it.id)}"><span class="mono">${esc(it.id)}</span><span><strong>${esc(it.text)}</strong><small>${esc(latestReview(it.id)?.final_answer || "")}</small></span><span class="approved-mark">${icon("check")}Approved</span></a>`).join("") : `<div class="export-empty"><span>${icon("inbox")}</span><h3>No approved answers yet</h3><p>Review a question and choose “Approve & next”. It will appear here, ready for the customer.</p><a class="btn btn-quiet" href="#/review">Open review</a></div>`}</div>
-    <details class="audit-export"><summary><span class="alone-chev">${icon("chevron-right")}</span><span>Need the full working file?</span></summary><div><p>Export every verdict, draft, citation, flag, and review decision for internal audit. This file includes unapproved drafts and is not ready to send.</p><button class="btn btn-quiet btn-sm" id="export-all" type="button">${icon("download")}Export full review CSV</button></div></details>
+    <details class="audit-export"><summary><span class="alone-chev">${icon("chevron-right")}</span><span>Need the full working file?</span></summary><div><p>Export every verdict, draft, citation, flag, and review decision for internal audit. This file includes unapproved drafts and is not ready to send.</p><button class="btn btn-quiet btn-sm" id="export-all" type="button">${icon("download")}Export full review CSV</button>${
+      xlsx.ok
+        ? `<button class="btn btn-quiet btn-sm export-xlsx-all" id="export-xlsx-all" type="button"${xlsxBusy ? " disabled" : ""}>${icon("download")}Download filled questionnaire with all results</button><p class="export-xlsx-note">Same workbook, but every processed row is filled: approved answers as Answer, drafts as Needs review, blocked claims as Cannot claim. Not ready to send.</p>`
+        : ""
+    }</div></details>
   </div>`;
 }
 
 function bindExport() {
   document.getElementById("export-approved")?.addEventListener("click", () => exportCsv(true));
   document.getElementById("export-all")?.addEventListener("click", () => exportCsv(false));
+  document.getElementById("export-xlsx-approved")?.addEventListener("click", () => exportXlsx("approved"));
+  document.getElementById("export-xlsx-all")?.addEventListener("click", () => exportXlsx("all"));
 }
 
 /* ---------- workspace shell ---------- */
