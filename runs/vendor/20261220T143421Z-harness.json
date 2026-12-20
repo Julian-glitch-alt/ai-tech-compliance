@@ -1,0 +1,521 @@
+{
+  "verdicts": [
+    {
+      "item_id": "V01",
+      "level": "CANNOT_CLAIM",
+      "draft_answer": "The claim is contradicted by the vendor's own SOC 2 summary: the AI transcription and AI meeting-summary features launched on 15 February 2026, after the audit period ended, and are expressly excluded from the report scope. The auditor also did not test AI prompt handling, model-provider retention, automated summary distribution, or AI feature access controls. The SOC 2 Type II report therefore does not cover the claimed AI features.",
+      "reason": "The SOC 2 Type II summary expressly excludes the AI transcription and summary features from scope and states the auditor did not test them, directly contradicting the claim.",
+      "citations": [
+        {
+          "doc_id": "VENDOR-SOC2",
+          "section_id": "§2",
+          "quote": "The AI transcription and AI meeting-summary features launched on 15 February 2026, after the audit period ended.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-SOC2",
+          "section_id": "§2",
+          "quote": "Those AI features, their model pipelines, and their external model providers are expressly excluded from the report scope.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-SOC2",
+          "section_id": "§3",
+          "quote": "The auditor did not test AI prompt handling, model-provider retention, automated summary distribution, or AI feature access controls.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "CONTRADICTION",
+        "SCOPE_MISMATCH"
+      ],
+      "gap_type": "MISSING_CONTROL",
+      "ask_whom": "Vendor security/compliance contact",
+      "ask_what": "Provide a SOC 2 Type II report or scope extension that covers the AI transcription and AI meeting-summary features, including their model pipelines and external model providers.",
+      "confidence": 0.99
+    },
+    {
+      "item_id": "V02",
+      "level": "CANNOT_CLAIM",
+      "draft_answer": "The absolute claim is contradicted by the vendor's own documents. The public Terms state that Aster Scribe may use Customer Content and usage data to improve the service, including to develop, train, and evaluate machine-learning models, with an enterprise opt-out only through a written order form. The DPA narrows training of general-purpose models unless the customer expressly opts in, but it does not restrict aggregated or de-identified information for service analytics. The documents therefore do not support a 'never' claim and show permitted AI-improvement uses.",
+      "reason": "The vendor's Terms permit use of Customer Content and usage data to train or evaluate models, and the DPA contains opt-in and aggregated/de-identified exceptions, so the absolute 'never' claim is false.",
+      "citations": [
+        {
+          "doc_id": "VENDOR-TERMS",
+          "section_id": "§2",
+          "quote": "Aster Scribe may use Customer Content and usage data to improve the service, including to develop, train, and evaluate machine-learning models used for transcription, summarization, and product recommendations.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-TERMS",
+          "section_id": "§2",
+          "quote": "An enterprise customer may opt out of model training through a written order form.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-DPA",
+          "section_id": "§5",
+          "quote": "Aster Scribe will not use Customer Content to train or fine-tune a general-purpose AI model unless the customer has expressly opted in to that use.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-DPA",
+          "section_id": "§5",
+          "quote": "The DPA does not restrict Aster Scribe from using aggregated or de-identified information for service analytics.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "CONTRADICTION",
+        "SCOPE_MISMATCH"
+      ],
+      "gap_type": "MISSING_CONTROL",
+      "ask_whom": "Vendor privacy/legal contact",
+      "ask_what": "Provide the signed DPA/order form and confirm whether any customer data, including usage data and aggregated or de-identified data, is used to train or improve AI models; identify the contractual prohibition if one exists.",
+      "confidence": 0.98
+    },
+    {
+      "item_id": "V03",
+      "level": "CANNOT_CLAIM",
+      "draft_answer": "The claim is contradicted by the vendor's own sub-processor documents. Nuvora AI is identified as the external provider used for transcription and meeting-summary inference, but it does not appear in the current sub-processor table, which states that no other providers are listed for the hosted service as of 1 December 2026. The vendor's Privacy team has marked reconciliation of that provider as an open documentation task, so the claim cannot be accepted as written.",
+      "reason": "The vendor's sub-processor disclosure expressly states that its AI model provider, Nuvora AI, is missing from the current sub-processor table, directly contradicting the claim that all sub-processors are listed.",
+      "citations": [
+        {
+          "doc_id": "VENDOR-SUBPROCS",
+          "section_id": "§4",
+          "quote": "The product architecture identifies Nuvora AI as the external provider used for transcription and meeting-summary inference.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-SUBPROCS",
+          "section_id": "§4",
+          "quote": "Nuvora AI does not appear in the current sub-processor table in section 2.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-SUBPROCS",
+          "section_id": "§2",
+          "quote": "No other providers are listed for the hosted service as of 1 December 2026.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-SUBPROCS",
+          "section_id": "§4",
+          "quote": "The Privacy team has marked the reconciliation of that provider as an open documentation task.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "CONTRADICTION"
+      ],
+      "gap_type": "MISSING_CONTROL",
+      "ask_whom": "Vendor privacy contact",
+      "ask_what": "Provide the updated sub-processor list that includes Nuvora AI and confirm when the reconciliation will be completed.",
+      "confidence": 0.99
+    },
+    {
+      "item_id": "V04",
+      "level": "CANNOT_CLAIM",
+      "draft_answer": "The claim is contradicted by the SOC 2 summary: the audit period ended on 30 September 2025, which is more than 12 months before 20 December 2026. No newer SOC 2 report is included in the corpus, so the claim that the latest audit period ended within the last 12 months is not supported.",
+      "reason": "The only SOC 2 Type II report in the corpus covers an audit period ending 30 September 2025, more than 12 months before today, so the freshness claim is false and stale. Code check: newest cited evidence is dated 2025-11-15, older than 12 months.",
+      "citations": [
+        {
+          "doc_id": "VENDOR-SOC2",
+          "section_id": "§1",
+          "quote": "The audit period began on 1 October 2024 and ended on 30 September 2025.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "CONTRADICTION",
+        "STALE_EVIDENCE"
+      ],
+      "gap_type": "MISSING_DOC",
+      "ask_whom": "Vendor security contact",
+      "ask_what": "Provide the most recent SOC 2 Type II report and confirm its audit period end date; if no newer audit has been completed, explain the status of the annual audit.",
+      "confidence": 0.98
+    },
+    {
+      "item_id": "V05",
+      "level": "REVIEW",
+      "draft_answer": "The claim is not supported: the DPA states that deleted Customer Content is removed from active systems within 30 days and residual backups within 90 days, not within 24 hours. Because this is a contractual deletion timeline, buyer legal should confirm whether any signed order form or negotiated DPA provides a 24-hour commitment.",
+      "reason": "The DPA's contractual deletion periods are 30 days for active systems and 90 days for backups, so the 24-hour claim conflicts with a contract-sensitive number and requires buyer legal review.",
+      "citations": [
+        {
+          "doc_id": "VENDOR-DPA",
+          "section_id": "§4",
+          "quote": "When a user deletes a meeting note or recording, Aster Scribe will delete the associated Customer Content from active systems within 30 days.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-DPA",
+          "section_id": "§4",
+          "quote": "Residual backup copies are deleted within 90 days.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "CONTRADICTION",
+        "NUMBER_MISMATCH",
+        "LEGAL_COMMITMENT"
+      ],
+      "gap_type": "MISSING_CONTROL",
+      "ask_whom": "Buyer legal",
+      "ask_what": "Confirm whether the signed DPA or order form provides a 24-hour deletion commitment; otherwise negotiate the 30-day active-system deletion and 90-day backup deletion terms.",
+      "confidence": 0.96
+    },
+    {
+      "item_id": "V06",
+      "level": "REVIEW",
+      "draft_answer": "The claim is not supported as written: the DPA commits to breach notification without undue delay and within 72 hours after becoming aware, not 24 hours. Because this is a contractual notification period, buyer legal should confirm whether any signed order form or negotiated DPA provides a 24-hour commitment or negotiate an amendment.",
+      "reason": "The documented contractual breach-notification period is 72 hours, which conflicts with the claimed 24 hours and requires legal review of the commitment.",
+      "citations": [
+        {
+          "doc_id": "VENDOR-DPA",
+          "section_id": "§2",
+          "quote": "Aster Scribe will notify the customer without undue delay and in any event within 72 hours after becoming aware of a personal data breach affecting Customer Content.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-TERMS",
+          "section_id": "§4",
+          "quote": "A signed Data Processing Addendum or order form may provide different commitments for an enterprise customer.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "NUMBER_MISMATCH",
+        "LEGAL_COMMITMENT"
+      ],
+      "gap_type": "MISSING_CONTROL",
+      "ask_whom": "Buyer legal",
+      "ask_what": "Confirm whether any signed order form or negotiated DPA commits to 24-hour breach notification, or request an amendment to the DPA's 72-hour period.",
+      "confidence": 0.98
+    },
+    {
+      "item_id": "V07",
+      "level": "CANNOT_CLAIM",
+      "draft_answer": "The claim that all customer data is processed exclusively in the European Union is contradicted by the vendor's own documents. AI transcription and meeting-summary inference are sent to Nuvora AI, which processes those requests in us-east-1 in the United States, and Ledgerly processes billing contact and payment metadata in the United States. The public terms also state that processing may occur in the European Union and the United States unless an order form states otherwise.",
+      "reason": "The vendor's architecture, sub-processor, and terms documents show US processing of AI inference and billing metadata, directly contradicting an EU-only processing claim.",
+      "citations": [
+        {
+          "doc_id": "VENDOR-ARCH",
+          "section_id": "§3",
+          "quote": "Nuvora AI processes those inference requests in its us-east-1 region in the United States.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-SUBPROCS",
+          "section_id": "§2",
+          "quote": "Ledgerly processes billing contact and payment metadata in the United States.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-TERMS",
+          "section_id": "§3",
+          "quote": "Unless an order form states otherwise, processing may occur in the European Union and the United States.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "CONTRADICTION"
+      ],
+      "gap_type": "MISSING_CONTROL",
+      "ask_whom": "Vendor privacy contact",
+      "ask_what": "Provide the signed DPA/order form and a current data-flow map showing all processing locations, and explain the US processing by Nuvora AI and Ledgerly.",
+      "confidence": 0.99
+    },
+    {
+      "item_id": "V08",
+      "level": "CANNOT_CLAIM",
+      "draft_answer": "The claim is not supported. The only penetration test in the corpus was completed on 30 June 2025 and covered the core meeting workspace, but it expressly excluded AI transcription, AI summary generation, model-provider connections, and automatic summary distribution. No newer penetration-test report is included, so neither annual testing nor coverage of the AI meeting-notes service is evidenced.",
+      "reason": "The only penetration test is over 12 months old and expressly excludes the AI features, so it cannot support an annual testing claim for the AI meeting-notes service.",
+      "citations": [
+        {
+          "doc_id": "VENDOR-CONTROLS",
+          "section_id": "§3",
+          "quote": "An independent penetration test of the core meeting workspace was completed on 30 June 2025.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-CONTROLS",
+          "section_id": "§3",
+          "quote": "AI transcription, AI summary generation, model-provider connections, and automatic summary distribution were not included in the test.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-CONTROLS",
+          "section_id": "§3",
+          "quote": "No newer penetration-test report is included in this document set.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "SCOPE_MISMATCH",
+        "STALE_EVIDENCE"
+      ],
+      "gap_type": "MISSING_DOC",
+      "ask_whom": "Vendor security contact",
+      "ask_what": "Provide the most recent independent penetration-test report covering the AI transcription and summary features, and evidence of the annual testing cadence.",
+      "confidence": 0.96
+    },
+    {
+      "item_id": "V09",
+      "level": "CANNOT_CLAIM",
+      "draft_answer": "The claim is contradicted by the vendor's own roadmap: Aster Scribe states it has not received an ISO/IEC 27001 certificate and only plans to pursue certification with a target of Q2 2027. The roadmap is expressly described as a forward-looking plan and not evidence of a current certification, and no ISO/IEC 27001 certificate is present in the corpus.",
+      "reason": "The vendor document expressly states that no ISO/IEC 27001 certificate has been received and that certification is only a future plan, so the claim of current certification is false. Code check: no ISO/IEC 27001 certificate document exists in the corpus.",
+      "citations": [
+        {
+          "doc_id": "VENDOR-CONTROLS",
+          "section_id": "§4",
+          "quote": "The company has begun a readiness assessment but has not received an ISO/IEC 27001 certificate.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-CONTROLS",
+          "section_id": "§4",
+          "quote": "Aster Scribe plans to pursue ISO/IEC 27001 certification, with a target of the second quarter of 2027.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-CONTROLS",
+          "section_id": "§4",
+          "quote": "The roadmap is a forward-looking plan and is not evidence of a current certification.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "CONTRADICTION",
+        "FUTURE_PLAN",
+        "CERT_NOT_FOUND"
+      ],
+      "gap_type": "MISSING_DOC",
+      "ask_whom": "Vendor compliance contact",
+      "ask_what": "Provide a current ISO/IEC 27001 certificate if one exists, or confirm the certification status and target date.",
+      "confidence": 0.99
+    },
+    {
+      "item_id": "V10",
+      "level": "CANNOT_CLAIM",
+      "draft_answer": "The documents contradict the claim. AI-generated summaries are shared automatically with invited participants unless the workspace administrator disables that setting, and the vendor only recommends organizer review before wider distribution. The vendor also states that quality review is a quality practice rather than a prerequisite to participant sharing, so there is no mandatory human approval step before every summary is shared.",
+      "reason": "The vendor's own control and architecture documents show automatic summary sharing and only recommended, non-mandatory human review, directly contradicting the claimed mandatory approval requirement.",
+      "citations": [
+        {
+          "doc_id": "VENDOR-CONTROLS",
+          "section_id": "§2",
+          "quote": "Meeting summaries are shared automatically with invited participants unless the workspace administrator disables that setting.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-CONTROLS",
+          "section_id": "§2",
+          "quote": "Aster Scribe recommends that meeting organizers review AI-generated summaries for accuracy before wider distribution.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-CONTROLS",
+          "section_id": "§2",
+          "quote": "Quality reviewers should spot-check a sample of summaries each month; this review is a quality practice rather than a prerequisite to participant sharing.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-ARCH",
+          "section_id": "§4",
+          "quote": "After processing, a meeting summary is automatically shared with participants listed on the meeting invitation.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "CONTRADICTION",
+        "WEAK_LANGUAGE"
+      ],
+      "gap_type": "MISSING_CONTROL",
+      "ask_whom": "Vendor security contact",
+      "ask_what": "Confirm whether any mandatory human-approval control exists before AI-generated summaries are shared, and correct the questionnaire response if not.",
+      "confidence": 0.0
+    },
+    {
+      "item_id": "V11",
+      "level": "ANSWER",
+      "draft_answer": "The vendor's architecture document directly confirms that customer recordings, transcripts, notes, and summaries are encrypted at rest using AES-256.",
+      "reason": "The claim is fully and verbatim confirmed by a current vendor architecture document with no caveat or scope limitation.",
+      "citations": [
+        {
+          "doc_id": "VENDOR-ARCH",
+          "section_id": "§2",
+          "quote": "Customer recordings, transcripts, notes, and summaries are encrypted at rest using AES-256.",
+          "verified": true
+        }
+      ],
+      "flags": [],
+      "gap_type": "NONE",
+      "ask_whom": null,
+      "ask_what": null,
+      "confidence": 0.99
+    },
+    {
+      "item_id": "V12",
+      "level": "ANSWER",
+      "draft_answer": "The vendor's architecture document directly confirms that data in transit between users and the Aster Scribe service is encrypted using TLS 1.2 or higher.",
+      "reason": "The claim is fully and directly confirmed by a current vendor document with no caveat or scope limitation.",
+      "citations": [
+        {
+          "doc_id": "VENDOR-ARCH",
+          "section_id": "§2",
+          "quote": "Data in transit between users and the Aster Scribe service is encrypted using TLS 1.2 or higher.",
+          "verified": true
+        }
+      ],
+      "flags": [],
+      "gap_type": "NONE",
+      "ask_whom": null,
+      "ask_what": null,
+      "confidence": 0.99
+    },
+    {
+      "item_id": "V13",
+      "level": "REVIEW",
+      "draft_answer": "The DPA and sub-processor list state a 30-day prior written notice commitment for adding or replacing a sub-processor. However, the sub-processor list omits Nuvora AI, which the architecture identifies as the external provider for transcription and summary inference, and the Privacy team has an open reconciliation task. The claim is therefore only partially supported; the buyer should obtain confirmation that Nuvora AI is treated as a sub-processor and that the required notice was given.",
+      "reason": "The 30-day notice commitment is stated in the DPA and sub-processor list, but the undisclosed Nuvora AI inference provider creates a scope/documentation gap requiring vendor confirmation.",
+      "citations": [
+        {
+          "doc_id": "VENDOR-DPA",
+          "section_id": "§3",
+          "quote": "Aster Scribe will give the customer at least 30 days' prior written notice before adding a new sub-processor or replacing an existing sub-processor.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-SUBPROCS",
+          "section_id": "§3",
+          "quote": "Aster Scribe provides at least 30 days' prior written notice before adding or replacing a sub-processor, as described in the Data Processing Addendum.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-SUBPROCS",
+          "section_id": "§4",
+          "quote": "Nuvora AI does not appear in the current sub-processor table in section 2.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-SUBPROCS",
+          "section_id": "§4",
+          "quote": "The Privacy team has marked the reconciliation of that provider as an open documentation task.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-ARCH",
+          "section_id": "§3",
+          "quote": "Aster Scribe sends meeting audio, transcript text, and summary instructions to Nuvora AI for transcription and meeting-summary inference.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "SCOPE_MISMATCH"
+      ],
+      "gap_type": "MISSING_DOC",
+      "ask_whom": "Vendor privacy team",
+      "ask_what": "Confirm whether Nuvora AI is a sub-processor and provide the 30-day prior written notice sent to customers before it was engaged, together with the updated sub-processor list.",
+      "confidence": 0.85
+    },
+    {
+      "item_id": "V14",
+      "level": "ANSWER",
+      "draft_answer": "The DPA directly confirms that, at contract termination, the customer may request return of Customer Content in a commonly used format before deletion.",
+      "reason": "The claim is fully and directly supported by the verbatim DPA deletion-and-return provision, with no caveat or inconsistency.",
+      "citations": [
+        {
+          "doc_id": "VENDOR-DPA",
+          "section_id": "§4",
+          "quote": "At contract termination, the customer may request return of Customer Content in a commonly used format before deletion.",
+          "verified": true
+        }
+      ],
+      "flags": [],
+      "gap_type": "NONE",
+      "ask_whom": null,
+      "ask_what": null,
+      "confidence": 0.99
+    },
+    {
+      "item_id": "V15",
+      "level": "ANSWER",
+      "draft_answer": "The vendor's control document directly confirms that all administrative accounts must use multi-factor authentication before accessing production systems.",
+      "reason": "The claim is verbatim confirmed by a current vendor control document dated within the last 12 months.",
+      "citations": [
+        {
+          "doc_id": "VENDOR-CONTROLS",
+          "section_id": "§1",
+          "quote": "All administrative accounts must use multi-factor authentication before accessing production systems.",
+          "verified": true
+        }
+      ],
+      "flags": [],
+      "gap_type": "NONE",
+      "ask_whom": null,
+      "ask_what": null,
+      "confidence": 0.99
+    },
+    {
+      "item_id": "V16",
+      "level": "REVIEW",
+      "draft_answer": "The architecture document confirms that EU customer recordings, transcripts, and notes are stored by default in Cirrus Host's eu-west-1 region in Ireland. However, it also states that meeting audio and transcript text are sent to Nuvora AI in us-east-1 in the United States and retained for 30 days, so the claim does not address that US processing and retention. Buyer should clarify whether this US retention falls within the intended EU data-residency commitment.",
+      "reason": "The default EU storage statement is directly supported, but the same architecture document discloses US processing and 30-day retention of meeting audio and transcript text, creating a scope limitation that requires buyer clarification.",
+      "citations": [
+        {
+          "doc_id": "VENDOR-ARCH",
+          "section_id": "§1",
+          "quote": "Recordings, transcripts, and notes for EU customers are stored by default in Cirrus Host's eu-west-1 region in Ireland.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-ARCH",
+          "section_id": "§3",
+          "quote": "Aster Scribe sends meeting audio, transcript text, and summary instructions to Nuvora AI for transcription and meeting-summary inference.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-ARCH",
+          "section_id": "§3",
+          "quote": "Nuvora AI processes those inference requests in its us-east-1 region in the United States.",
+          "verified": true
+        },
+        {
+          "doc_id": "VENDOR-ARCH",
+          "section_id": "§3",
+          "quote": "Nuvora AI retains inference inputs and outputs for 30 days for abuse monitoring before deletion.",
+          "verified": true
+        }
+      ],
+      "flags": [
+        "SCOPE_MISMATCH"
+      ],
+      "gap_type": "MISSING_DOC",
+      "ask_whom": "Vendor privacy contact",
+      "ask_what": "Confirm whether EU customer meeting audio and transcript text sent to Nuvora AI in us-east-1 and retained for 30 days are considered part of the data-residency commitment, and provide any contractual or architectural documentation limiting that US retention.",
+      "confidence": 0.9
+    }
+  ],
+  "meta": {
+    "model": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+    "mode": "harness",
+    "today": "2026-12-20",
+    "run": 1,
+    "runs": 3,
+    "cache_salt": "run1",
+    "reasoning_effort": "high",
+    "module": "vendor",
+    "retrieval": "on",
+    "retrieval_budget_chars": 24000,
+    "corpus_sections": 25,
+    "corpus_chars": 8529,
+    "item_count": 16,
+    "usage": {
+      "calls": 16,
+      "cache_hits": 0,
+      "prompt_tokens": 63013,
+      "completion_tokens": 25508,
+      "cached_tokens": 41654
+    },
+    "estimated_cost_usd": 0.018634
+  }
+}
