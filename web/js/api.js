@@ -80,6 +80,33 @@ export function recheckFiles(form) {
   return request("/api/recheck/files", { method: "POST", body: form, timeout: 120000 });
 }
 
+/** Post the original questionnaire back with the results; resolves to the filled .xlsx as a Blob. */
+export async function exportXlsx(form) {
+  const base = apiBase();
+  if (!base) throw new Error("No live API is configured.");
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort("timeout"), 60000);
+  let res;
+  try {
+    res = await fetch(base + "/api/export/xlsx", { method: "POST", body: form, signal: ctrl.signal });
+  } catch (err) {
+    if (ctrl.signal.aborted) throw new Error("The live API took too long to fill the workbook. Try again.");
+    throw new Error(`Could not reach the live API at ${base}.`);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!res.ok) {
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      /* non-JSON body */
+    }
+    throw new Error(errorText(res.status, data));
+  }
+  return res.blob();
+}
+
 /**
  * Rebuild plain documents from the sections a check returned, so a question can be re-checked
  * without the original files. Front matter keeps each document's id, section ids, and date.

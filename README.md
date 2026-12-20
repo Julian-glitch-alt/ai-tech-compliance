@@ -11,6 +11,7 @@ Live demo: <LIVE_URL>
 - **Replay the recorded demo (no API needed).** The hosted site replays a run the Python engine recorded against the Kestrel Cloud dataset: results table, per-item detail, review queue, gap list, CSV export.
 - **Check your own documents live.** In the app, pick "Your documents" and upload up to 120 files (12 MB in total): PDF, DOCX, Markdown, plain text, or JSON (a list of `{question, answer, sent_to, date}` is read as answers already sent to customers; any other JSON as a configuration export). Add up to 25 questions by typing them one per line or uploading an XLSX/CSV questionnaire. Document dates come from file metadata (PDF and DOCX created/modified dates) and can be set or overridden per file. Live mode needs the site pointed at the live API (see "Run it locally"); `web/js/config.js` ships with `API_BASE` empty, so the hosted page alone runs the recorded demo.
 - **Record a human confirmation and re-check one question.** On any `REVIEW` or `CANNOT_CLAIM` item, paste what the owner confirmed, with their name and the date. The item is re-checked against the same documents plus that statement. Code checks that the statement is quoted correctly and dated, not that it is true; if the result rests only on it, the banner says it rests on that person's word and tells you to keep their confirmation with the deal file. You can restore the original verdict.
+- **Send the customer's own questionnaire back filled in.** On a live run that used an uploaded XLSX/XLSM questionnaire, the Export page can download that same workbook with four new columns written beside the questions: Status (Answer / Needs review / Cannot claim), Answer, Evidence (document id, section, quote) and Ask (who to ask). Every sheet, style, formula and other column stays as the customer sent it, and rows the check did not process stay untouched. "Download filled questionnaire (.xlsx)" writes only approved answers as Answer and labels the rest; the full-file version also shows drafts, marked Needs review. The browser keeps the original file and posts it back with the results, so the API stores nothing, and the export makes no model calls. It is not available after a page reload (the file is gone from the browser) or for CSV questionnaires; use the CSV export there.
 - **Review a vendor's AI claims (buyer side).** The same engine, pointed the other way: switch the workspace to "Vendor review" to see a buyer's security team check the claims of a fictional AI meeting-notes vendor, Aster Scribe, against the vendor's own SOC 2 summary, DPA, terms, sub-processor list and pen test letter.
 - **Run the benchmark and tests yourself.** The test suite is free and makes no API calls. The benchmark makes about 96 API calls (about $0.05, cached afterwards).
 
@@ -110,7 +111,7 @@ Open `http://localhost:8080/app.html?api=http://localhost:8000`, choose "Your do
 **Tests and benchmark.**
 
 ```bash
-python -m pytest -q                                    # 120 tests, no API calls
+python -m pytest -q                                    # 140 tests, no API calls
 python -m src.eval --runs 3 --modes harness,baseline   # 96 API calls, about $0.05, cached in runs/cache
 python -m src.eval --module vendor --data data/vendor --out-dir runs/vendor --runs 3   # vendor module benchmark
 python -m src.export_demo                              # rebuilds web/data/demo.json and web/data/vendor.json from the saved runs
@@ -123,6 +124,7 @@ python -m src.export_demo                              # rebuilds web/data/demo.
 - `POST /api/check/files` (multipart): `documents` files (PDF, DOCX, MD, TXT, JSON), optional `questionnaire` (XLSX, CSV), `questions` as text (one per line) or a JSON array, optional `document_dates` (JSON `{"name.pdf": "2026-06-01"}`, a JSON array parallel to the files, or one date for all), optional `customer_context`, optional `today`.
 - `POST /api/recheck` (JSON): `documents`, `question`, `attestation` as `{text, attested_by, date}`, optional `customer_context`, optional `today`.
 - `POST /api/recheck/files` (multipart): the same fields as `/api/check/files` plus `question`, `attestation_text`, `attested_by`, `attestation_date`.
+- `POST /api/export/xlsx` (multipart): `questionnaire` (the original XLSX/XLSM file), `results` as a JSON array of `{id, level, draft_answer, citations, ask_whom, ask_what, review}` (review is `{action, final_answer, reviewer}` or null), optional `mode` (`all` is the API default; `approved` writes only approved answers and the Export page's main button sends it). Returns the same workbook with Status, Answer, Evidence and Ask columns added to the right of the question sheet's last used column. No model call, no upload stored, and it does not count against the model rate limit. Every string it writes is neutralised so a value starting with `=`, `+`, `-`, `@`, tab or CR is stored as text, never as a formula.
 
 Limits per request: 120 documents, 500,000 characters of document text in total, 25 questions, 5 MB per file, 12 MB per upload, PDF up to 200 pages. Per client: 10 requests per 10 minutes. Server-wide: 300 model calls per UTC day by default (`DAILY_CALL_CAP`). The API stores no uploads or results (live requests skip the disk cache, which only the offline benchmark uses); the browser keeps live results locally. Full data path and Fireworks' retention policy: [DATA-HANDLING.md](DATA-HANDLING.md). Rate-limit and daily-cap counters live in the server process's memory, so they reset on restart and are not shared across processes or Modal containers.
 
@@ -135,13 +137,14 @@ src/
   engine.py       prompt, LLM call, JSON coercion, harness and baseline entry points
   retrieval.py    section retrieval for corpora larger than the prompt budget (stdlib only)
   rules.py        deterministic citation checks and hard rules (pure functions)
-  extract.py      PDF/DOCX/MD/TXT documents and XLSX/CSV questionnaires into Sections and Items
+  extract.py      PDF/DOCX/MD/TXT/JSON documents and XLSX/CSV questionnaires into Sections and Items
+  xlsx_export.py  writes results back into the customer's own XLSX questionnaire (no model calls)
   present.py      shapes API responses for the web app
   llm.py          Fireworks chat client with retries, local cache, cost estimate
   eval.py         benchmark harness vs baseline, writes runs/eval-*.md
   cross_model.py  same benchmark across Fireworks models, writes runs/cross-model-*.md
   export_demo.py  builds web/data/demo.json for the static site
-  api.py          FastAPI live API (/api/check, /api/check/files, /api/recheck, /api/recheck/files)
+  api.py          FastAPI live API (/api/check, /api/check/files, /api/recheck, /api/recheck/files, /api/export/xlsx)
 modal_app.py      Modal deployment for the live API
 data/kestrel/     8 demo documents, IAM config export, prior answers, 16 questions, answer key
   TRAPS.md        Vietnamese summary of the 16 items and their traps
