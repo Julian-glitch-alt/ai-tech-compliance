@@ -64,8 +64,52 @@ def doc_id_for(name: str) -> str:
     return re.sub(r"[^A-Z0-9]+", "-", stem.upper()).strip("-") or "DOC"
 
 
+def _iso_date(value) -> date | None:
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def _parse_json_document(name: str, text: str) -> list[Section] | None:
+    """Uploaded JSON: a list of {question, answer} becomes prior answers, anything else a config export.
+
+    Both are sources the retriever always shows, as in the benchmark loaders above.
+    """
+    stripped = text.strip()
+    if not stripped.startswith(("[", "{")):
+        return None
+    try:
+        data = json.loads(stripped)
+    except ValueError:
+        return None
+    if isinstance(data, list) and data and all(
+        isinstance(p, dict) and "question" in p and "answer" in p for p in data
+    ):
+        sections = []
+        for n, p in enumerate(data, 1):
+            sent_to = p.get("sent_to") or "a customer"
+            when = _iso_date(p.get("date"))
+            sent = f"sent to {sent_to}" + (f" on {when.isoformat()}" if when else "")
+            sections.append(Section(
+                doc_id="PRIOR",
+                section_id=f"§{n}",
+                title=f"Prior answer sent to {sent_to}",
+                text=f"Q: {p['question']} A: {p['answer']} ({sent})",
+                doc_date=when,
+                last_reviewed=when,
+            ))
+        return sections
+    stem = Path(name).stem.strip() or "CONFIG"
+    return [Section(doc_id=doc_id_for(name), section_id="§1", title=stem, text=stripped,
+                    source_type="CONFIG")]
+
+
 def parse_document(name: str, text: str) -> list[Section]:
     """Parse user-supplied Markdown; plain text without structure becomes one section."""
+    parsed = _parse_json_document(name, text)
+    if parsed is not None:
+        return parsed
     parsed = _parse_doc_text(text)
     if parsed is not None:
         return parsed

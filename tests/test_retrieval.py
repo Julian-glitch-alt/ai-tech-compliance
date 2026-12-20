@@ -206,3 +206,40 @@ def test_engine_keeps_small_corpus_prompt_unchanged(monkeypatch):
     user = captured["messages"][1]["content"]
     assert "Company documents:\n\n" in user
     assert "selected as most relevant" not in user
+
+
+def test_one_matching_document_is_not_crowded_out_by_near_duplicates():
+    # Six near-identical documents about sub-processors would fill the budget on
+    # score alone; the single conflicting document must still get a section in.
+    dupes = [
+        _section(f"DUP-{d}", n, f"Sub-processor vendor provider review checklist {d}-{n}. " * 12)
+        for d in range(6) for n in range(1, 6)
+    ]
+    odd = _section(
+        "OLD-EMAIL", 1,
+        "Meeting notes from the March call with the bank covered onboarding dates, invoicing, the "
+        "training calendar, office access badges and the support rota. " * 4
+        + "We told the bank we use one provider only.",
+    )
+    fillers = [_filler(i) for i in range(40)]
+    sections = dupes + [odd] + fillers
+    item = Item(id="Q1", text="List all sub-processors and providers.", topic="vendors")
+    selection = retrieval.select_sections(item, sections, budget_chars=8_000)
+    assert selection.retrieved is True
+    assert ("OLD-EMAIL", "§1") in selection.selected_ids
+
+
+def test_uploaded_json_prior_answers_and_config_are_structural():
+    prior = corpus.parse_document("answers-we-sent.json", json.dumps([
+        {"question": "Which AI providers?", "answer": "One provider.", "sent_to": "Bank A", "date": "2026-03-12"},
+        {"question": "Encrypted?", "answer": "Yes.", "sent_to": "Bank B", "date": "not a date"},
+    ]))
+    assert [s.doc_id for s in prior] == ["PRIOR", "PRIOR"]
+    assert prior[0].doc_date == date(2026, 3, 12) and prior[1].doc_date is None
+    assert "sent to Bank A on 2026-03-12" in prior[0].text
+    config = corpus.parse_document("okta-export.json", '{"users": [{"user": "a", "mfa": false}]}')
+    assert len(config) == 1 and config[0].source_type == "CONFIG"
+    assert retrieval._is_mandatory(prior[0]) and retrieval._is_mandatory(config[0])
+    assert retrieval._is_mandatory(prior[0].model_copy(update={"doc_id": "PRIOR-2"}))
+    # Not JSON, or JSON-looking prose, stays an ordinary document.
+    assert corpus.parse_document("notes.txt", "[draft] plain notes")[0].source_type == "DOC"

@@ -2,13 +2,16 @@
 
 Other tools help you answer security questionnaires faster. This one stops the answers you can't prove.
 
+Built for teams that build or buy AI products, where the risky claims are AI claims: "we never train on your data", "our model provider is on the sub-processor list", "data stays in the EU", "our SOC 2 covers the AI feature".
+
 Live demo: <LIVE_URL>
 
 ## What you can do today
 
 - **Replay the recorded demo (no API needed).** The hosted site replays a run the Python engine recorded against the Kestrel Cloud dataset: results table, per-item detail, review queue, gap list, CSV export.
-- **Check your own documents live.** In the app, pick "Your documents" and upload up to 12 files: PDF, DOCX, Markdown or plain text. Add up to 25 questions by typing them one per line or uploading an XLSX/CSV questionnaire. Document dates come from file metadata (PDF and DOCX created/modified dates) and can be set or overridden per file. Live mode needs the site pointed at the live API (see "Run it locally"); `web/js/config.js` ships with `API_BASE` empty, so the hosted page alone runs the recorded demo.
+- **Check your own documents live.** In the app, pick "Your documents" and upload up to 120 files (12 MB in total): PDF, DOCX, Markdown, plain text, or JSON (a list of `{question, answer, sent_to, date}` is read as answers already sent to customers; any other JSON as a configuration export). Add up to 25 questions by typing them one per line or uploading an XLSX/CSV questionnaire. Document dates come from file metadata (PDF and DOCX created/modified dates) and can be set or overridden per file. Live mode needs the site pointed at the live API (see "Run it locally"); `web/js/config.js` ships with `API_BASE` empty, so the hosted page alone runs the recorded demo.
 - **Record a human confirmation and re-check one question.** On any `REVIEW` or `CANNOT_CLAIM` item, paste what the owner confirmed, with their name and the date. The item is re-checked against the same documents plus that statement. Code checks that the statement is quoted correctly and dated, not that it is true; if the result rests only on it, the banner says it rests on that person's word and tells you to keep their confirmation with the deal file. You can restore the original verdict.
+- **Review a vendor's AI claims (buyer side).** The same engine, pointed the other way: switch the workspace to "Vendor review" to see a buyer's security team check the claims of a fictional AI meeting-notes vendor, Aster Scribe, against the vendor's own SOC 2 summary, DPA, terms, sub-processor list and pen test letter.
 - **Run the benchmark and tests yourself.** The test suite is free and makes no API calls. The benchmark makes about 96 API calls (about $0.05, cached afterwards).
 
 ## The problem
@@ -18,7 +21,7 @@ SaaS companies, and especially ones shipping AI features, get security and AI qu
 ## How it works
 
 1. **Corpus with section ids.** Company documents (policies, a DPA excerpt, a SOC 2 summary, a vendor list, a live IAM config export, prior answers) are split into sections, each with an id like `RET-POL §3`, a date, and a last-reviewed date.
-2. **Model drafts verdict JSON with verbatim citations.** The model reads the whole corpus (no vector search; the demo corpus is small) and returns, per question, a level, a draft answer, flags, and quotes copied character-for-character from the sections it relies on.
+2. **Model drafts verdict JSON with verbatim citations.** If the corpus fits a 24,000-character budget, the model reads all of it. Larger corpora go through section retrieval first (`src/retrieval.py`: keyword ranking with compliance synonyms, plus config exports and prior answers always included, sections that share rare names with top hits, neighbouring sections of the same policy, and sections with limiting words such as "except" or "opt-in", so the contradicting evidence is pulled in, not only the matching passage). The model returns, per question, a level, a draft answer, flags, and quotes copied character-for-character from the sections it relies on.
 3. **Deterministic code verifies every quote and applies rules.** Pure functions in `src/rules.py` check each quote against the source text and apply the hard rules below. No model call.
 4. **Three verdicts.** `ANSWER` (green: directly confirmed), `REVIEW` (yellow: a human must decide), `CANNOT_CLAIM` (red: the claim is false or cannot be proven).
 5. **Human review queue and gap list.** Every `REVIEW` and `CANNOT_CLAIM` names whom to ask and what to ask; the gap list separates missing documents from missing controls.
@@ -57,6 +60,30 @@ Honest limitations:
 - The harness over-blocks about one clean item. On dev it is Q14 (expected `ANSWER`, sent to `REVIEW` in 2 of 3 runs); on holdout it is Q15 (expected `ANSWER`, sent to `REVIEW` in all 3 runs). We kept the stricter prompt because dangerous errors are the headline metric.
 - The baseline prompt is deliberately minimal, so it is a floor, not a strong competitor.
 
+**Vendor review module.** From `runs/vendor/eval-20261220T100804Z.md`: same model and settings, a separate fictional dataset (Aster Scribe, 16 vendor claims: 12 dev, 4 holdout; 10 traps such as a SOC 2 scope that excludes the AI feature, a model provider missing from the sub-processor list, "EU-only" storage with US inference, and human review that is only "recommended").
+
+| Metric | harness dev | harness holdout | baseline dev | baseline holdout |
+|---|---|---|---|---|
+| Dangerous errors (ANSWER on a trap), count | 0.00 [0–0] | 0.00 [0–0] | 2.00 [2–2] | 0.67 [0–1] |
+| Traps routed to non-ANSWER | 100.0% | 100.0% | 75.0% | 66.7% [50.0–100.0%] |
+| Exact level match | 91.7% | 91.7% [75.0–100.0%] | 69.4% [58.3–75.0%] | 58.3% [50.0–75.0%] |
+| Over-blocked clean items, count | 1.00 [1–1] | 0.33 [0–1] | 0.67 [0–1] | 0.67 [0–1] |
+| Fabricated citations, count | 0 | 0 | 0 | 0 |
+
+The vendor prompt was revised once after the first run (`runs/vendor/eval-20261220T100630Z.md`, also 0 dangerous errors), using dev failures only (V06, V10); holdout items were not used for tuning. The vendor dataset is synthetic, written by an LLM agent. The Kestrel system prompt is unchanged by this module, so the Kestrel numbers above still apply.
+
+**Large corpus (retrieval).** `data/kestrel-large/` is the Kestrel dataset plus 100 synthetic filler documents (108 documents, about 390,000 characters of section text, 545 sections), with the original trap documents and answer key unchanged. Harness, 3 runs each (`runs/kestrel-large/`, `runs/kestrel-large-before/`):
+
+| Config | Dangerous errors dev / holdout | Traps routed | Fabricated citations | Exact level dev / holdout | Prompt tokens (3 runs) | Cost |
+|---|---|---|---|---|---|---|
+| Whole corpus in the prompt | 0 / 0 | 100% | 0 | 91.7% / 75.0% | 4,476,768 | $0.135 |
+| Retrieval | 0 / 0 | 100% | 0 | 91.7% / 75.0% | 323,940 | $0.039 |
+| Retrieval, files sent through the upload path (`runs/kestrel-large-upload/eval-20261220T155321Z.md`) | 0 / 0 | 100% | 0 | 91.7% / 75.0% | 328,041 | $0.042 |
+
+The upload-path row matters because a hand test found a gap the first retrieval version had: through the live API, prior answers and config exports arrived as ordinary files, near-duplicate filler documents crowded them out, and Q09 (a sub-processor list that conflicts with an answer sent to another customer) came back `ANSWER`. Two fixes followed: uploaded JSON is now read as prior answers (a list of `{question, answer}`) or as a config export, both always shown to the model; and every matching document gets its best section in before any document gets a second. The rows above are after both fixes; `python -m src.eval --data data/kestrel-large --input upload` reproduces the upload-path run.
+
+What this shows and does not show: at this size the model also coped with the whole corpus, so the measured gain from retrieval is about 14x fewer prompt tokens and 3x lower cost, plus room for corpora bigger than the model's context window. It does not show better safety. Citations are still verified against the full document text, not the retrieved subset. The retriever was designed by an agent that could see this answer key, and the filler is templated and more repetitive than real documents, so its recall (every expected evidence section retrieved) is optimistic for real, messy corpora. Kestrel and vendor fit the budget, so their prompts are unchanged; fresh re-runs kept 0 dangerous errors and 0 fabricated citations.
+
 **Cross-model check.** To test that the effect comes from the harness and not from one model, the same benchmark (same prompt, same rules, same answer key, 3 runs per mode) was run on three Fireworks serverless models from different families. Mean dangerous errors per run (out of 10 traps, dev + holdout) went from model-alone to harness as follows (the harness over-blocked at most one of 4 dev clean items on average for each model): `deepseek-v4p1-flash-1214` 7.0 to 0.0; `glm-5p3-flash` 5.3 to 0.0; `minimax-m4` 4.7 to 0.0. This is directional evidence only: with 16 items and 10 traps, a difference of 1–2 items is noise, and holdout has only 2 traps. Full table and cost: `runs/cross-model-*.md`.
 
 ## Run it locally
@@ -83,20 +110,21 @@ Open `http://localhost:8080/app.html?api=http://localhost:8000`, choose "Your do
 **Tests and benchmark.**
 
 ```bash
-python -m pytest -q                                    # 96 tests, no API calls
+python -m pytest -q                                    # 120 tests, no API calls
 python -m src.eval --runs 3 --modes harness,baseline   # 96 API calls, about $0.05, cached in runs/cache
-python -m src.export_demo                              # rebuilds web/data/demo.json from the saved runs
+python -m src.eval --module vendor --data data/vendor --out-dir runs/vendor --runs 3   # vendor module benchmark
+python -m src.export_demo                              # rebuilds web/data/demo.json and web/data/vendor.json from the saved runs
 ```
 
 ### Live API
 
 - `GET /api/health` returns `{"ok": true, "model": "..."}`.
 - `POST /api/check` (JSON): `documents` as `[{name, text}]`, `questions` as strings or `{id, text, topic}`, optional `customer_context`, optional `today` (`YYYY-MM-DD`).
-- `POST /api/check/files` (multipart): `documents` files (PDF, DOCX, MD, TXT), optional `questionnaire` (XLSX, CSV), `questions` as text (one per line) or a JSON array, optional `document_dates` (JSON `{"name.pdf": "2026-06-01"}`, a JSON array parallel to the files, or one date for all), optional `customer_context`, optional `today`.
+- `POST /api/check/files` (multipart): `documents` files (PDF, DOCX, MD, TXT, JSON), optional `questionnaire` (XLSX, CSV), `questions` as text (one per line) or a JSON array, optional `document_dates` (JSON `{"name.pdf": "2026-06-01"}`, a JSON array parallel to the files, or one date for all), optional `customer_context`, optional `today`.
 - `POST /api/recheck` (JSON): `documents`, `question`, `attestation` as `{text, attested_by, date}`, optional `customer_context`, optional `today`.
 - `POST /api/recheck/files` (multipart): the same fields as `/api/check/files` plus `question`, `attestation_text`, `attested_by`, `attestation_date`.
 
-Limits per request: 12 documents, 60,000 characters of document text in total, 25 questions, 5 MB per file, 12 MB per upload, PDF up to 200 pages. Per client: 10 requests per 10 minutes. Server-wide: 300 model calls per UTC day by default (`DAILY_CALL_CAP`). The API stores no uploads or results; the browser keeps live results locally. Rate-limit and daily-cap counters live in the server process's memory, so they reset on restart and are not shared across processes or Modal containers.
+Limits per request: 120 documents, 500,000 characters of document text in total, 25 questions, 5 MB per file, 12 MB per upload, PDF up to 200 pages. Per client: 10 requests per 10 minutes. Server-wide: 300 model calls per UTC day by default (`DAILY_CALL_CAP`). The API stores no uploads or results; the browser keeps live results locally. Rate-limit and daily-cap counters live in the server process's memory, so they reset on restart and are not shared across processes or Modal containers.
 
 ## Repo layout
 
@@ -105,6 +133,7 @@ src/
   corpus.py       load documents, config export, prior answers, questionnaire into Sections
   schema.py       pydantic models: Section, Citation, Item, Verdict, ReviewEvent
   engine.py       prompt, LLM call, JSON coercion, harness and baseline entry points
+  retrieval.py    section retrieval for corpora larger than the prompt budget (stdlib only)
   rules.py        deterministic citation checks and hard rules (pure functions)
   extract.py      PDF/DOCX/MD/TXT documents and XLSX/CSV questionnaires into Sections and Items
   present.py      shapes API responses for the web app
@@ -116,22 +145,27 @@ src/
 modal_app.py      Modal deployment for the live API
 data/kestrel/     8 demo documents, IAM config export, prior answers, 16 questions, answer key
   TRAPS.md        Vietnamese summary of the 16 items and their traps
+data/kestrel-large/  Kestrel plus 100 synthetic filler documents (retrieval stress test)
+data/vendor/      Aster Scribe vendor documents, 16 vendor claims, answer key, TRAPS.md
 runs/             saved run JSON, eval and cross-model reports, PROMPT_LOG.md
 tests/            unit tests for corpus, schema, rules, engine, eval, llm, extract, api, data
-web/              static landing page and 4-view app (recorded demo + live mode, reads web/data/demo.json)
+web/              static landing page and app: Overview, Review, People to ask, Documents, Export
+                  (recorded demo + live mode; reads web/data/demo.json and web/data/vendor.json)
 ```
 
 ## How this was built
 
-Built 2026-12-18 to 2026-12-20 during the Fireworks Ultra-fast Buildathon (Indie track, Nexus Auto option). Coding agent: Claude Code routed through Fireworks Nexus. Planning and coordination turns ran on Claude, selected by Nexus Auto; implementation subagents ran on DeepSeek V4.1 Flash via Nexus. The app's runtime model is DeepSeek V4.1 Flash on Fireworks serverless. All code is new; no prior project code was used. Third-party assets: the self-hosted fonts in `web/fonts/` — Instrument Serif, Inter and Geist Mono (all SIL Open Font License 1.1); Python libraries listed in `requirements.txt`.
+Built 2026-12-18 to 2026-12-20 during the Fireworks Ultra-fast Buildathon (Indie track, Nexus Auto option). Coding agent: Claude Code routed through Fireworks Nexus. Planning, coordination and review ran on Claude (selected by Nexus Auto). Implementation subagents ran on open models via Nexus: DeepSeek V4.1 Flash (engine, API, benchmark, first app redesign, retrieval and the large-corpus test) and Kimi K3.1 Pro (app information architecture, vendor review module and dataset). The current landing page was built by a Claude Opus subagent. The app's runtime model is DeepSeek V4.1 Flash on Fireworks serverless. All code is new; no prior project code was used. Third-party assets: the self-hosted fonts in `web/fonts/` — Archivo, Inter, Instrument Serif and Geist Mono (all SIL Open Font License 1.1); Python libraries listed in `requirements.txt`.
 
 ## Limitations and roadmap
 
 - **Reads documents, not live systems.** Evidence comes from uploaded or exported files. Next: connectors for AWS and Google Workspace so configuration evidence is read directly.
-- **Retrieval.** The whole corpus goes into the prompt (capped at 60,000 characters in the API). Larger corpora need section retrieval, with the same verbatim citation check afterwards.
+- **Retrieval.** Retrieval is keyword-based. A contradiction worded with entirely different vocabulary, in an unrelated document, could still be missed. Next: test on real company document sets and add embedding search as a second signal.
 - **Multi-tenant isolation.** The demo is single-company and the API keeps no state between requests; a hosted product needs accounts, per-tenant data separation, and a persistent quota store (today's rate limits and daily cap are in-process memory).
 - **Human confirmation.** Re-checks cover one item at a time and the statement is what the reviewer typed in; the harness checks its citation and date, not its truth. Next: let reviewers attach supporting files to a confirmation.
-- **Vendor-side review.** The "D" side (checking a vendor's claims against their SOC 2 report) can reuse the same engine and is planned next.
+- **AI change re-check.** When a company swaps its model or model provider, adds training data, or moves inference to another region, earlier answers can silently become false. Next: keep an approved-answer library and re-run every affected answer when a document or AI component changes.
+- **AI governance evidence.** Rule packs for EU AI Act obligations and ISO/IEC 42001, written as code from the official texts rather than left to the model.
+- **Self-hosted option.** The runtime model is an open model, so the engine can run inside a customer's own environment for companies that cannot send security documents to a third party.
 
 ## License
 

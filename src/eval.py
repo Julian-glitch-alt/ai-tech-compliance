@@ -177,6 +177,8 @@ def render_report(results: dict, key: dict) -> str:
     lines.append(f"# {title} — {results['generated_at']}")
     lines.append("")
     retrieval_note = f" | Retrieval: {meta['retrieval']}" if meta.get("retrieval") else ""
+    if meta.get("input") == "upload":
+        retrieval_note += " | Input: as uploaded through the live API"
     lines.append(
         f"Model: `{meta['model']}` | Today: {meta['today']} | Reasoning effort: {meta['reasoning_effort']} | "
         f"Runs per mode: {meta['runs']} | Modes: {', '.join(modes)}{retrieval_note}"
@@ -278,15 +280,32 @@ def render_report(results: dict, key: dict) -> str:
     return "\n".join(lines)
 
 
+def _upload_sections(data_dir: str | Path) -> list:
+    """Sections built the way the live API builds them from uploaded files.
+
+    Every document, the config export and the prior answers go through
+    extract.document_from_bytes, so nothing is typed by the benchmark loader.
+    """
+    from src import extract
+
+    base = Path(data_dir)
+    paths = sorted((base / "docs").glob("*.md"))
+    paths += [p for p in (base / "iam-config-export.json", base / "prior-answers.json") if p.exists()]
+    sections = []
+    for path in paths:
+        sections.extend(extract.document_from_bytes(path.name, path.read_bytes()))
+    return sections
+
+
 def run_benchmark(runs: int = 3, modes: tuple[str, ...] | list[str] = ("harness", "baseline"),
                   model: str | None = None, reasoning_effort: str = "high",
                   data_dir: str | Path = DATA, out_dir: str | Path = "runs",
                   today: date = TODAY, max_cost: float = 1.0, module: str = "kestrel",
-                  retrieval_mode: str = "on") -> tuple[str, dict]:
+                  retrieval_mode: str = "on", input_mode: str = "loader") -> tuple[str, dict]:
     if retrieval_mode not in ("on", "off"):
         raise ValueError(f"unknown retrieval mode {retrieval_mode!r}")
     retrieval_budget = None if retrieval_mode == "off" else retrieval.DEFAULT_BUDGET_CHARS
-    sections = corpus.load_corpus(data_dir)
+    sections = _upload_sections(data_dir) if input_mode == "upload" else corpus.load_corpus(data_dir)
     idx = corpus.index(sections)
     items = corpus.load_questionnaire(Path(data_dir) / "questionnaire.json")
     key = load_key(Path(data_dir) / "answer_key.json")
@@ -321,6 +340,7 @@ def run_benchmark(runs: int = 3, modes: tuple[str, ...] | list[str] = ("harness"
                 "reasoning_effort": reasoning_effort,
                 "module": module,
                 "retrieval": retrieval_mode,
+                "input": input_mode,
                 "retrieval_budget_chars": retrieval_budget,
                 "corpus_sections": len(sections),
                 "corpus_chars": sum(len(s.text) for s in sections),
@@ -356,6 +376,7 @@ def run_benchmark(runs: int = 3, modes: tuple[str, ...] | list[str] = ("harness"
             "reasoning_effort": reasoning_effort,
             "module": module,
             "retrieval": retrieval_mode,
+            "input": input_mode,
         },
         "usage": total_usage,
         "cost_usd": llm.estimate_cost(total_usage, model=llm._model(model)),
@@ -381,6 +402,8 @@ def main(argv=None) -> None:
     parser.add_argument("--out-dir", default="runs")
     parser.add_argument("--max-cost", type=float, default=1.0)
     parser.add_argument("--module", choices=("kestrel", "vendor"), default="kestrel")
+    parser.add_argument("--input", choices=("loader", "upload"), default="loader",
+                        help="upload: build sections as the live API does from uploaded files")
     parser.add_argument("--retrieval", choices=("on", "off"), default="on",
                         help="on: retrieve sections when the corpus exceeds the budget; off: send the whole corpus")
     args = parser.parse_args(argv)
@@ -395,6 +418,7 @@ def main(argv=None) -> None:
         max_cost=args.max_cost,
         module=args.module,
         retrieval_mode=args.retrieval,
+        input_mode=args.input,
     )
     print(report)
 

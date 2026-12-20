@@ -30,6 +30,8 @@ from src import corpus
 from src.schema import Item, Section
 
 DEFAULT_BUDGET_CHARS = 24_000
+# Share of the budget spent on one best section per matching document.
+DIVERSITY_SHARE = 0.6
 
 _STOPWORDS = frozenset(
     """
@@ -233,7 +235,8 @@ def _bm25_scores(item: Item, sections: list[Section], index: _Index,
 
 
 def _is_mandatory(s: Section) -> bool:
-    return s.source_type in ("CONFIG", "HUMAN_ATTESTATION") or s.doc_id == "PRIOR"
+    # "PRIOR-2" etc. when several prior-answer files are uploaded (api._sections dedupes ids).
+    return s.source_type in ("CONFIG", "HUMAN_ATTESTATION") or s.doc_id == "PRIOR" or s.doc_id.startswith("PRIOR-")
 
 
 def _cost(s: Section) -> int:
@@ -294,7 +297,21 @@ class Retriever:
         for i in mandatory:
             add(i)
 
-        # 2. Remaining sections by score (siblings of top documents already carry
+        # 2. Document diversity: the best section of every matching document,
+        # best documents first, before any document adds a second section. In
+        # uploads, prior answers and config exports arrive as ordinary files; a
+        # few near-duplicate documents must not crowd out the one that conflicts.
+        best_of_doc: dict[str, int] = {}
+        for i, s in enumerate(sections):
+            j = best_of_doc.get(s.doc_id)
+            if scores[i] > 0 and (j is None or scores[i] > scores[j]):
+                best_of_doc[s.doc_id] = i
+        for i in sorted(best_of_doc.values(), key=lambda i: (-scores[i], i)):
+            if used >= DIVERSITY_SHARE * budget:
+                break
+            add(i)
+
+        # 3. Remaining sections by score (siblings of top documents already carry
         # a score floor from _bm25_scores, so they are interleaved naturally).
         ranked = sorted(
             (i for i in range(len(sections)) if scores[i] > 0),

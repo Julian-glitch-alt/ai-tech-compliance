@@ -292,9 +292,9 @@ function startHtml() {
           <div class="field">
             <div class="field-label">Documents</div>
             <label class="drop" id="doc-drop">
-              <input type="file" id="doc-input" multiple accept=".pdf,.docx,.md,.markdown,.txt" class="sr-only">
-              <span class="drop-main">Drop PDF, DOCX, Markdown or text files, or <span class="link">choose files</span></span>
-              <span class="drop-sub">Up to 12 documents · 5 MB each · 12 MB per run</span>
+              <input type="file" id="doc-input" multiple accept=".pdf,.docx,.md,.markdown,.txt,.json" class="sr-only">
+              <span class="drop-main">Drop PDF, DOCX, Markdown, text or JSON files, or <span class="link">choose files</span></span>
+              <span class="drop-sub">Up to 120 documents · 5 MB each · 12 MB per run</span>
             </label>
             <ul class="files" id="doc-list"></ul>
             <p class="hint">Dates matter: evidence older than 12 months is flagged. Add a date where the file has none.</p>
@@ -507,7 +507,7 @@ async function runLive(btn) {
   }
   const lines = questionLines();
   if (!picked.docs.length) return showRunError("Add at least one document.");
-  if (picked.docs.length > 12) return showRunError("At most 12 documents per run.");
+  if (picked.docs.length > 120) return showRunError("At most 120 documents per run.");
   if (!picked.questionnaire && !lines.length) return showRunError("Add a questionnaire file or type at least one question.");
   if (lines.length > 25) return showRunError("At most 25 questions per run.");
 

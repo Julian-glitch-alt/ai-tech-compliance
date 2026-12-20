@@ -1,6 +1,7 @@
 """Turn uploaded policy documents and questionnaires into Section/Item objects.
 
-Supported documents: PDF (.pdf), Word (.docx), Markdown/plain text (.md, .markdown, .txt).
+Supported documents: PDF (.pdf), Word (.docx), Markdown/plain text (.md, .markdown, .txt),
+JSON (.json: prior answers as [{question, answer, ...}], anything else as a config export).
 Supported questionnaires: Excel (.xlsx, .xlsm), CSV/TSV (.csv, .tsv).
 
 Section ids are reviewer-friendly: PDF sections are per page (`§p3`), Word sections are
@@ -24,7 +25,7 @@ MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
 MAX_PDF_PAGES = 200
 MAX_QUESTION_ROWS = 200
 
-DOCUMENT_EXTS = {".pdf", ".docx", ".md", ".markdown", ".txt"}
+DOCUMENT_EXTS = {".pdf", ".docx", ".md", ".markdown", ".txt", ".json"}
 QUESTIONNAIRE_EXTS = {".xlsx", ".xlsm", ".csv", ".tsv"}
 
 
@@ -316,7 +317,7 @@ def document_from_bytes(name: str, data: bytes) -> list[Section]:
     if ext not in DOCUMENT_EXTS:
         raise ExtractError(
             f"{clean_name}: unsupported document type '{ext or 'none'}'. "
-            "Upload PDF, DOCX, Markdown (.md) or plain text (.txt)."
+            "Upload PDF, DOCX, Markdown (.md), plain text (.txt) or JSON (.json)."
         )
     if ext == ".pdf":
         return _extract_pdf(clean_name, data)
