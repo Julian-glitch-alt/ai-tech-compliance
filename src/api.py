@@ -21,8 +21,10 @@ from src import corpus, engine, extract, llm
 from src.present import present_item, present_section
 from src.schema import Item, Section
 
-MAX_DOCUMENTS = 12
-MAX_TOTAL_CHARS = 60_000
+# Raised after the large-corpus benchmark (data/kestrel-large: 108 documents,
+# ~420k characters, harness safety metrics unchanged with retrieval enabled).
+MAX_DOCUMENTS = 120
+MAX_TOTAL_CHARS = 500_000
 MAX_QUESTIONS = 25
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024
 RATE_LIMIT = 10

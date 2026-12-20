@@ -9,7 +9,7 @@ import json
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from src import corpus, engine, llm, rules
+from src import corpus, engine, llm, retrieval, rules
 from src.schema import Verdict
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -176,9 +176,10 @@ def render_report(results: dict, key: dict) -> str:
     title = "Vendor review benchmark report" if meta.get("module") == "vendor" else "Benchmark report"
     lines.append(f"# {title} — {results['generated_at']}")
     lines.append("")
+    retrieval_note = f" | Retrieval: {meta['retrieval']}" if meta.get("retrieval") else ""
     lines.append(
         f"Model: `{meta['model']}` | Today: {meta['today']} | Reasoning effort: {meta['reasoning_effort']} | "
-        f"Runs per mode: {meta['runs']} | Modes: {', '.join(modes)}"
+        f"Runs per mode: {meta['runs']} | Modes: {', '.join(modes)}{retrieval_note}"
     )
     lines.append("")
     lines.append(f"Dataset: {_dataset_line(key)}")
@@ -280,7 +281,11 @@ def render_report(results: dict, key: dict) -> str:
 def run_benchmark(runs: int = 3, modes: tuple[str, ...] | list[str] = ("harness", "baseline"),
                   model: str | None = None, reasoning_effort: str = "high",
                   data_dir: str | Path = DATA, out_dir: str | Path = "runs",
-                  today: date = TODAY, max_cost: float = 1.0, module: str = "kestrel") -> tuple[str, dict]:
+                  today: date = TODAY, max_cost: float = 1.0, module: str = "kestrel",
+                  retrieval_mode: str = "on") -> tuple[str, dict]:
+    if retrieval_mode not in ("on", "off"):
+        raise ValueError(f"unknown retrieval mode {retrieval_mode!r}")
+    retrieval_budget = None if retrieval_mode == "off" else retrieval.DEFAULT_BUDGET_CHARS
     sections = corpus.load_corpus(data_dir)
     idx = corpus.index(sections)
     items = corpus.load_questionnaire(Path(data_dir) / "questionnaire.json")
@@ -297,10 +302,12 @@ def run_benchmark(runs: int = 3, modes: tuple[str, ...] | list[str] = ("harness"
             salt = f"run{r}"
             if mode == "harness":
                 verdicts = engine.run_all(items, sections, today=today, model=model,
-                                          reasoning_effort=reasoning_effort, cache_salt=salt, module=module)
+                                          reasoning_effort=reasoning_effort, cache_salt=salt, module=module,
+                                          retrieval_budget=retrieval_budget)
             elif mode == "baseline":
                 verdicts = engine.run_all_baseline(items, sections, today=today, model=model,
-                                                   reasoning_effort=reasoning_effort, cache_salt=salt, module=module)
+                                                   reasoning_effort=reasoning_effort, cache_salt=salt, module=module,
+                                                   retrieval_budget=retrieval_budget)
             else:
                 raise ValueError(f"unknown mode {mode!r}")
             usage = _usage_delta(llm.USAGE, run_start)
@@ -313,6 +320,10 @@ def run_benchmark(runs: int = 3, modes: tuple[str, ...] | list[str] = ("harness"
                 "cache_salt": salt,
                 "reasoning_effort": reasoning_effort,
                 "module": module,
+                "retrieval": retrieval_mode,
+                "retrieval_budget_chars": retrieval_budget,
+                "corpus_sections": len(sections),
+                "corpus_chars": sum(len(s.text) for s in sections),
                 "item_count": len(items),
                 "usage": usage,
                 "estimated_cost_usd": round(llm.estimate_cost(usage, model=llm._model(model)), 6),
@@ -344,6 +355,7 @@ def run_benchmark(runs: int = 3, modes: tuple[str, ...] | list[str] = ("harness"
             "runs": runs,
             "reasoning_effort": reasoning_effort,
             "module": module,
+            "retrieval": retrieval_mode,
         },
         "usage": total_usage,
         "cost_usd": llm.estimate_cost(total_usage, model=llm._model(model)),
@@ -369,6 +381,8 @@ def main(argv=None) -> None:
     parser.add_argument("--out-dir", default="runs")
     parser.add_argument("--max-cost", type=float, default=1.0)
     parser.add_argument("--module", choices=("kestrel", "vendor"), default="kestrel")
+    parser.add_argument("--retrieval", choices=("on", "off"), default="on",
+                        help="on: retrieve sections when the corpus exceeds the budget; off: send the whole corpus")
     args = parser.parse_args(argv)
     modes = [m.strip() for m in args.modes.split(",") if m.strip()]
     report, _ = run_benchmark(
@@ -380,6 +394,7 @@ def main(argv=None) -> None:
         out_dir=args.out_dir,
         max_cost=args.max_cost,
         module=args.module,
+        retrieval_mode=args.retrieval,
     )
     print(report)
 

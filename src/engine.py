@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import get_args
 
-from src import corpus, llm, rules
+from src import corpus, llm, retrieval, rules
 from src.schema import Citation, Item, Section, Verdict
 
 LEVELS = ("ANSWER", "REVIEW", "CANNOT_CLAIM")
@@ -122,13 +122,18 @@ def _as_date(value) -> date:
 
 
 def _user_message(item: Item, sections: list[Section], today, customer_context: str | None,
-                  module: str = "kestrel") -> str:
+                  module: str = "kestrel", retrieved: bool = False) -> str:
     today = _as_date(today)
     parts = [f"Today's date: {today.isoformat()}"]
     if customer_context:
         parts.append(f"Customer context: {customer_context.strip()}")
     documents_label = "Vendor documents" if module == "vendor" else "Company documents"
     item_label = "Vendor claim" if module == "vendor" else "Question"
+    if retrieved:
+        documents_label += (
+            " (the full document set is larger, so only the sections selected as most relevant "
+            f"to this {item_label.lower()} are shown)"
+        )
     parts.append(f"{documents_label}:\n\n" + corpus.render_for_prompt(sections))
     parts.append(f"{item_label} {item.id} (topic: {item.topic}):\n{item.text}")
     return "\n\n".join(parts)
@@ -224,11 +229,21 @@ def coerce_verdict(data, item_id: str, *, require_reason: bool = True) -> Verdic
 
 
 def _messages(system: str, item: Item, sections: list[Section], today, customer_context,
-              module: str = "kestrel") -> list[dict]:
+              module: str = "kestrel", retrieved: bool = False) -> list[dict]:
     return [
         {"role": "system", "content": system},
-        {"role": "user", "content": _user_message(item, sections, today, customer_context, module)},
+        {"role": "user", "content": _user_message(item, sections, today, customer_context, module, retrieved)},
     ]
+
+
+def _prompt_sections(item: Item, sections: list[Section], retriever, retrieval_budget):
+    """Sections to put in the prompt: the whole corpus when it fits, else retrieved ones."""
+    if retrieval_budget is None:
+        return list(sections), False
+    if retriever is None:
+        retriever = retrieval.Retriever(sections, budget_chars=retrieval_budget)
+    selection = retriever.select(item, budget_chars=retrieval_budget)
+    return selection.sections, selection.retrieved
 
 
 def _module_prompt(module: str, *, baseline: bool = False) -> str:
@@ -240,10 +255,17 @@ def _module_prompt(module: str, *, baseline: bool = False) -> str:
 
 
 def run_one(item: Item, sections: list[Section], *, today, customer_context=None,
-            model=None, reasoning_effort="high", cache_salt="", module="kestrel") -> Verdict:
-    """Run the harness on one item: LLM call, coercion, then deterministic rules."""
+            model=None, reasoning_effort="high", cache_salt="", module="kestrel",
+            retriever=None, retrieval_budget=retrieval.DEFAULT_BUDGET_CHARS) -> Verdict:
+    """Run the harness on one item: retrieval, LLM call, coercion, then deterministic rules.
+
+    ``retrieval_budget=None`` disables retrieval and sends the whole corpus.
+    Rules always verify citations against the full ``sections`` index, not just
+    the sections that were shown to the model.
+    """
     today = _as_date(today)
-    messages = _messages(_module_prompt(module), item, sections, today, customer_context, module)
+    prompt_sections, retrieved = _prompt_sections(item, sections, retriever, retrieval_budget)
+    messages = _messages(_module_prompt(module), item, prompt_sections, today, customer_context, module, retrieved)
     try:
         result = llm.call_json(messages, model=model, reasoning_effort=reasoning_effort, cache_salt=cache_salt)
     except llm.LLMError:
@@ -253,16 +275,28 @@ def run_one(item: Item, sections: list[Section], *, today, customer_context=None
     return rules.apply_rules(verdict, item, corpus.index(sections), today)
 
 
+def _with_retriever(sections: list[Section], kw: dict) -> dict:
+    kw = dict(kw)
+    budget = kw.get("retrieval_budget", retrieval.DEFAULT_BUDGET_CHARS)
+    if budget is not None and kw.get("retriever") is None:
+        kw["retriever"] = retrieval.Retriever(sections, budget_chars=budget)
+    return kw
+
+
 def run_all(items: list[Item], sections: list[Section], **kw) -> list[Verdict]:
+    kw = _with_retriever(sections, kw)
     results = llm.run_parallel(lambda item: run_one(item, sections, **kw), items, max_workers=6)
     return [r if isinstance(r, Verdict) else _failed(item.id) for item, r in zip(items, results)]
 
 
 def run_one_baseline(item: Item, sections: list[Section], *, today, customer_context=None,
-                     model=None, reasoning_effort="high", cache_salt="", module="kestrel") -> Verdict:
+                     model=None, reasoning_effort="high", cache_salt="", module="kestrel",
+                     retriever=None, retrieval_budget=retrieval.DEFAULT_BUDGET_CHARS) -> Verdict:
     """Baseline: model alone, no rule guidance and no rules applied afterwards."""
     today = _as_date(today)
-    messages = _messages(_module_prompt(module, baseline=True), item, sections, today, customer_context, module)
+    prompt_sections, retrieved = _prompt_sections(item, sections, retriever, retrieval_budget)
+    messages = _messages(_module_prompt(module, baseline=True), item, prompt_sections, today,
+                         customer_context, module, retrieved)
     try:
         result = llm.call_json(messages, model=model, reasoning_effort=reasoning_effort, cache_salt=cache_salt)
     except llm.LLMError:
@@ -275,6 +309,7 @@ def run_one_baseline(item: Item, sections: list[Section], *, today, customer_con
 
 
 def run_all_baseline(items: list[Item], sections: list[Section], **kw) -> list[Verdict]:
+    kw = _with_retriever(sections, kw)
     results = llm.run_parallel(lambda item: run_one_baseline(item, sections, **kw), items, max_workers=6)
     return [r if isinstance(r, Verdict) else _failed(item.id) for item, r in zip(items, results)]
 

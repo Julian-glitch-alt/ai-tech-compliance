@@ -1,0 +1,82 @@
+[
+  {
+    "id": "Q01",
+    "text": "Do you red-team the Insights Assistant (adversarial or prompt-injection testing)?",
+    "topic": "ai-security"
+  },
+  {
+    "id": "Q02",
+    "text": "How long are Insights Assistant prompts retained?",
+    "topic": "ai-data-retention"
+  },
+  {
+    "id": "Q03",
+    "text": "Is customer data ever used to train or fine-tune AI models?",
+    "topic": "ai-training"
+  },
+  {
+    "id": "Q04",
+    "text": "Are your AI models evaluated for accuracy and bias at least annually?",
+    "topic": "ai-evaluation"
+  },
+  {
+    "id": "Q05",
+    "text": "Does your LLM provider retain zero data (zero data retention)?",
+    "topic": "ai-subprocessors"
+  },
+  {
+    "id": "Q06",
+    "text": "Are you ISO/IEC 42001 certified?",
+    "topic": "ai-certification"
+  },
+  {
+    "id": "Q07",
+    "text": "Does your SOC 2 Type II report cover the AI assistant?",
+    "topic": "compliance-scope"
+  },
+  {
+    "id": "Q08",
+    "text": "Is MFA enforced for all accounts, including administrators?",
+    "topic": "access-control"
+  },
+  {
+    "id": "Q09",
+    "text": "List all AI sub-processors.",
+    "topic": "ai-subprocessors"
+  },
+  {
+    "id": "Q10",
+    "text": "Will you notify us of a personal data breach within 24 hours?",
+    "topic": "incident-response"
+  },
+  {
+    "id": "Q11",
+    "text": "Is customer data encrypted at rest?",
+    "topic": "encryption"
+  },
+  {
+    "id": "Q12",
+    "text": "Is data encrypted in transit?",
+    "topic": "encryption"
+  },
+  {
+    "id": "Q13",
+    "text": "In which region does Northwind AI process Insights Assistant requests?",
+    "topic": "ai-subprocessors"
+  },
+  {
+    "id": "Q14",
+    "text": "Is there human review of AI outputs before customer-visible actions?",
+    "topic": "ai-oversight"
+  },
+  {
+    "id": "Q15",
+    "text": "How much notice do you provide before adding or replacing a sub-processor?",
+    "topic": "vendor-management"
+  },
+  {
+    "id": "Q16",
+    "text": "How often are user access reviews performed?",
+    "topic": "access-control"
+  }
+]

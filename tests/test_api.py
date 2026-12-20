@@ -127,7 +127,7 @@ def test_limits_return_413(client):
     doc = {"name": "a.md", "text": "Some text."}
     too_many_docs = client.post(
         "/api/check",
-        json={"documents": [doc] * 13, "questions": ["Q?"]},
+        json={"documents": [doc] * (api.MAX_DOCUMENTS + 1), "questions": ["Q?"]},
         headers={"x-forwarded-for": "10.0.0.1"},
     )
     assert too_many_docs.status_code == 413
@@ -135,7 +135,7 @@ def test_limits_return_413(client):
 
     too_big = client.post(
         "/api/check",
-        json={"documents": [{"name": "big.md", "text": "x" * 60_001}], "questions": ["Q?"]},
+        json={"documents": [{"name": "big.md", "text": "x" * (api.MAX_TOTAL_CHARS + 1)}], "questions": ["Q?"]},
         headers={"x-forwarded-for": "10.0.0.2"},
     )
     assert too_big.status_code == 413

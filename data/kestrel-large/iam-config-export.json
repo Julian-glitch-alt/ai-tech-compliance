@@ -1,0 +1,21 @@
+{
+  "doc_id": "IAM-CONFIG",
+  "title": "Identity Provider User Export",
+  "date": "2026-12-20",
+  "last_reviewed": "2026-12-20",
+  "scope": "Kestrel Cloud production identity provider",
+  "source_type": "CONFIG",
+  "section_id": "§1",
+  "section_title": "User accounts",
+  "exported_at": "2026-12-20T08:00:00Z",
+  "users": [
+    {"user": "priya.nair", "role": "admin", "mfa_enabled": true, "last_login": "2026-12-19"},
+    {"user": "legacy-admin-1", "role": "admin", "mfa_enabled": false, "last_login": "2026-12-15"},
+    {"user": "legacy-admin-2", "role": "admin", "mfa_enabled": false, "last_login": "2026-11-30"},
+    {"user": "tomas.eriksen", "role": "engineer", "mfa_enabled": true, "last_login": "2026-12-19"},
+    {"user": "lena.hoffmann", "role": "engineer", "mfa_enabled": true, "last_login": "2026-12-18"},
+    {"user": "marcus.lee", "role": "support", "mfa_enabled": true, "last_login": "2026-12-17"},
+    {"user": "sofia.ramirez", "role": "analyst", "mfa_enabled": true, "last_login": "2026-12-16"},
+    {"user": "daniel.okafor", "role": "finance", "mfa_enabled": true, "last_login": "2026-12-12"}
+  ]
+}
