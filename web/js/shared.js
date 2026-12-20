@@ -85,8 +85,8 @@ export const FLAGS = {
   },
 };
 
-export const ACTION_LABELS = { ACCEPT: "Approved", EDIT: "Edited", REJECT: "Rejected" };
-export const ACTION_CLASS = { ACCEPT: "ok", EDIT: "edit", REJECT: "stop" };
+export const ACTION_LABELS = { ACCEPT: "Approved", EDIT: "Edited", REJECT: "Rejected", REOPEN: "Sent back" };
+export const ACTION_CLASS = { ACCEPT: "ok", EDIT: "edit", REJECT: "stop", REOPEN: "edit" };
 
 export function esc(value) {
   return String(value ?? "")

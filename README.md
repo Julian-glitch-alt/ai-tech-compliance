@@ -12,6 +12,10 @@ Live demo: <LIVE_URL>
 - **Check your own documents live.** In the app, pick "Your documents" and upload up to 120 files (12 MB in total): PDF, DOCX, Markdown, plain text, or JSON (a list of `{question, answer, sent_to, date}` is read as answers already sent to customers; any other JSON as a configuration export). Add up to 25 questions by typing them one per line or uploading an XLSX/CSV questionnaire. Document dates come from file metadata (PDF and DOCX created/modified dates) and can be set or overridden per file. Live mode needs the site pointed at the live API (see "Run it locally"); `web/js/config.js` ships with `API_BASE` empty, so the hosted page alone runs the recorded demo.
 - **Record a human confirmation and re-check one question.** On any `REVIEW` or `CANNOT_CLAIM` item, paste what the owner confirmed, with their name and the date. The item is re-checked against the same documents plus that statement. Code checks that the statement is quoted correctly and dated, not that it is true; if the result rests only on it, the banner says it rests on that person's word and tells you to keep their confirmation with the deal file. You can restore the original verdict.
 - **Review a vendor's AI claims (buyer side).** The same engine, pointed the other way: switch the workspace to "Vendor review" to see a buyer's security team check the claims of a fictional AI meeting-notes vendor, Aster Scribe, against the vendor's own SOC 2 summary, DPA, terms, sub-processor list and pen test letter.
+- **Keep your work between visits (saved projects).** Every live check is saved in this browser as a project, with its answers, decisions, edits and confirmations. Reopen it later from the Projects page or the workspace switcher, rename it, or delete it. Raw uploaded files are not stored: a project keeps the sections and answers the API returned, so reopening it does not need the original files.
+- **Review trail.** Every decision is recorded with the reviewer's name and the time: approve, edit, reject, send back to review, human confirmation recorded, and verdict restored. The reviewer's name is asked once, saved in this browser, and editable from the sidebar. Each question shows its trail, the Overview lists recent activity, and the CSV export adds `approved_by` and `approved_at` columns.
+- **Approved-answer library.** Approving an answer in a saved project adds it to the library (question, final answer, citations, who approved it and when, source project). When a later check asks a close match, the earlier answer appears beside the new verdict as "Previously approved on <date> by <name>", and entries older than 12 months are flagged. It is a reference only: the library never changes or upgrades the engine's verdict, because the evidence may have changed. The Approved library page lets you search, delete, and export or import the library as JSON. Approvals made in the recorded demos never enter the library.
+- **Data stays in this browser.** A note in the sidebar says so. "Local data" lists what is stored (projects, library, demo decisions, reviewer name) and can clear all of it.
 - **Run the benchmark and tests yourself.** The test suite is free and makes no API calls. The benchmark makes about 96 API calls (about $0.05, cached afterwards).
 
 ## The problem
@@ -110,7 +114,7 @@ Open `http://localhost:8080/app.html?api=http://localhost:8000`, choose "Your do
 **Tests and benchmark.**
 
 ```bash
-python -m pytest -q                                    # 120 tests, no API calls
+python -m pytest -q                                    # 122 tests, no API calls
 python -m src.eval --runs 3 --modes harness,baseline   # 96 API calls, about $0.05, cached in runs/cache
 python -m src.eval --module vendor --data data/vendor --out-dir runs/vendor --runs 3   # vendor module benchmark
 python -m src.export_demo                              # rebuilds web/data/demo.json and web/data/vendor.json from the saved runs
@@ -149,8 +153,9 @@ data/kestrel-large/  Kestrel plus 100 synthetic filler documents (retrieval stre
 data/vendor/      Aster Scribe vendor documents, 16 vendor claims, answer key, TRAPS.md
 runs/             saved run JSON, eval and cross-model reports, PROMPT_LOG.md
 tests/            unit tests for corpus, schema, rules, engine, eval, llm, extract, api, data
-web/              static landing page and app: Overview, Review, People to ask, Documents, Export
-                  (recorded demo + live mode; reads web/data/demo.json and web/data/vendor.json)
+web/              static landing page and app: Overview, Review, People to ask, Documents, Export,
+                  Projects, Approved library (recorded demos + live mode; reads web/data/demo.json
+                  and web/data/vendor.json; web/js/store.js keeps projects and the library in IndexedDB)
 ```
 
 ## How this was built
@@ -162,6 +167,7 @@ Built 2026-12-18 to 2026-12-20 during the Fireworks Ultra-fast Buildathon (Indie
 - **Reads documents, not live systems.** Evidence comes from uploaded or exported files. Next: connectors for AWS and Google Workspace so configuration evidence is read directly.
 - **Retrieval.** Retrieval is keyword-based. A contradiction worded with entirely different vocabulary, in an unrelated document, could still be missed. Next: test on real company document sets and add embedding search as a second signal.
 - **Multi-tenant isolation.** The demo is single-company and the API keeps no state between requests; a hosted product needs accounts, per-tenant data separation, and a persistent quota store (today's rate limits and daily cap are in-process memory).
+- **Browser-only storage, one reviewer per browser.** Saved projects, the review trail and the approved-answer library live in this browser's IndexedDB and localStorage. There is no account, no server copy and no sync between browsers or devices; clearing browser data removes them, and the reviewer's name is whoever is using this browser. Library matching is word-based (shared topic words after dropping filler words and folding common synonyms), so a paraphrased question with different vocabulary can be missed and very short questions must match almost exactly.
 - **Human confirmation.** Re-checks cover one item at a time and the statement is what the reviewer typed in; the harness checks its citation and date, not its truth. Next: let reviewers attach supporting files to a confirmation.
 - **AI change re-check.** When a company swaps its model or model provider, adds training data, or moves inference to another region, earlier answers can silently become false. Next: keep an approved-answer library and re-run every affected answer when a document or AI component changes.
 - **AI governance evidence.** Rule packs for EU AI Act obligations and ISO/IEC 42001, written as code from the official texts rather than left to the model.
